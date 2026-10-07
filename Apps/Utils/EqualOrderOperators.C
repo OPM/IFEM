@@ -14,6 +14,7 @@
 #include "FiniteElement.h"
 #include "Vec3.h"
 #include "Vec3Oper.h"
+#include <algorithm>
 
 #include <iostream>
 
@@ -347,7 +348,9 @@ void EqualOrderOperators::Weak::Mass (Matrix& EM,
                                       const FiniteElement& fe,
                                       double scale, int basis)
 {
-  const size_t cmp = EM.rows() / fe.basis(basis).size();
+  // No more components than the tensor weighting them has
+  const size_t cmp = std::min(static_cast<size_t>(K.dim()),
+                              EM.rows() / fe.basis(basis).size());
   Matrix A;
   A.outer_product(fe.basis(basis),N,false,scale*fe.detJxW);
   for (size_t k = 1; k <= cmp; ++k)
