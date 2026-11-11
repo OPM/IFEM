@@ -190,6 +190,28 @@ public:
                    const std::array<std::array<int,3>,3>& idx,
                    const Matrix& A);
 
+  //! \brief Add a coupling block of the velocity rows to the blocks.
+  //! \param EM Vector of block matrices
+  //! \param fe Finite element information
+  //! \param idx Block indices of the velocity components
+  //! \param A Block with the rows of all the velocity components, the
+  //! components one after the other
+  static void CopyRows(Matrices& EM,
+                       const FiniteElement& fe,
+                       const std::array<int,3>& idx,
+                       const Matrix& A);
+
+  //! \brief Add a coupling block of the velocity columns to the blocks.
+  //! \param EM Vector of block matrices
+  //! \param fe Finite element information
+  //! \param idx Block indices of the velocity components
+  //! \param A Block with the columns of all the velocity components, the
+  //! components one after the other
+  static void CopyColumns(Matrices& EM,
+                          const FiniteElement& fe,
+                          const std::array<int,3>& idx,
+                          const Matrix& A);
+
   //! \brief Add the full Piola vector to the blocks.
   //! \param EV Vector of block vectors
   //! \param fe Finite element information
