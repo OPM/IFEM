@@ -307,3 +307,70 @@ TEST_CASE("TestPiolaOperators.LaplacianCoeffWithTheIdentityIsTheLaplacian")
   for (size_t i = 1; i <= 6; ++i)
     REQUIRE_THAT(Au_aniso(i), WithinAbs(ref_u(i), 1.0e-10));
 }
+
+
+TEST_CASE("TestPiolaOperators.CopyRowsAndColumns")
+{
+  // Velocity bases of different sizes, so that each component block has to
+  // start at its own offset, and a field on another basis with 4 functions
+  const size_t nsd = GENERATE(2, 3);
+  const std::vector<size_t> sizes = nsd == 2 ? std::vector<size_t>{2,3,1}
+                                             : std::vector<size_t>{2,3,4,1};
+  MxFiniteElement fe(sizes);
+  fe.dNdX.resize(sizes.front(),nsd);
+  const size_t nv = nsd == 2 ? 5 : 9;
+  const size_t nf = 4;
+  // The blocks of the components in reverse order of the components
+  const std::array<int,3> idx = nsd == 2 ? std::array<int,3>{1,0,0}
+                                         : std::array<int,3>{2,1,0};
+
+  // Distinct entries, and blocks already holding a value to be added to
+  auto entry = [](size_t i, size_t j) { return 100.0*i + j; };
+  auto blocks = [nsd,&sizes](size_t nr, size_t nc, bool rows)
+  {
+    Matrices EM(nsd);
+    for (size_t b = 1; b <= nsd; ++b) {
+      EM[nsd-b].resize(rows ? sizes[b-1] : nr, rows ? nc : sizes[b-1]);
+      EM[nsd-b].fill(0.5);
+    }
+    return EM;
+  };
+
+  SECTION("Rows") {
+    Matrix A(nv,nf);
+    for (size_t i = 1; i <= nv; ++i)
+      for (size_t j = 1; j <= nf; ++j)
+        A(i,j) = entry(i,j);
+    Matrices EM = blocks(0,nf,true);
+    PiolaOperators::CopyRows(EM, fe, idx, A);
+    size_t ofs = 0;
+    for (size_t b = 1; b <= nsd; ++b) {
+      const Matrix& B = EM[idx[b-1]];
+      REQUIRE(B.rows() == sizes[b-1]);
+      REQUIRE(B.cols() == nf);
+      for (size_t i = 1; i <= B.rows(); ++i)
+        for (size_t j = 1; j <= nf; ++j)
+          CHECK(B(i,j) == 0.5 + entry(ofs+i,j));
+      ofs += sizes[b-1];
+    }
+  }
+
+  SECTION("Columns") {
+    Matrix A(nf,nv);
+    for (size_t i = 1; i <= nf; ++i)
+      for (size_t j = 1; j <= nv; ++j)
+        A(i,j) = entry(i,j);
+    Matrices EM = blocks(nf,0,false);
+    PiolaOperators::CopyColumns(EM, fe, idx, A);
+    size_t ofs = 0;
+    for (size_t b = 1; b <= nsd; ++b) {
+      const Matrix& B = EM[idx[b-1]];
+      REQUIRE(B.rows() == nf);
+      REQUIRE(B.cols() == sizes[b-1]);
+      for (size_t i = 1; i <= nf; ++i)
+        for (size_t j = 1; j <= B.cols(); ++j)
+          CHECK(B(i,j) == 0.5 + entry(i,ofs+j));
+      ofs += sizes[b-1];
+    }
+  }
+}

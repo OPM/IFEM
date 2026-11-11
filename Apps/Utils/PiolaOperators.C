@@ -357,6 +357,34 @@ void PiolaOperators::Copy (Matrices& EM,
 }
 
 
+void PiolaOperators::CopyRows (Matrices& EM,
+                               const FiniteElement& fe,
+                               const std::array<int,3>& idx,
+                               const Matrix& A)
+{
+  size_t ofs = 1;
+  const size_t nsd = fe.dNdX.cols();
+  for (size_t b = 1; b <= nsd; ++b) {
+    A.extractBlock(EM[idx[b-1]], ofs, 1, true);
+    ofs += fe.basis(b).size();
+  }
+}
+
+
+void PiolaOperators::CopyColumns (Matrices& EM,
+                                  const FiniteElement& fe,
+                                  const std::array<int,3>& idx,
+                                  const Matrix& A)
+{
+  size_t ofs = 1;
+  const size_t nsd = fe.dNdX.cols();
+  for (size_t b = 1; b <= nsd; ++b) {
+    A.extractBlock(EM[idx[b-1]], 1, ofs, true);
+    ofs += fe.basis(b).size();
+  }
+}
+
+
 void PiolaOperators::Copy (Vectors& EV,
                            const FiniteElement& fe,
                            const std::array<int,3>& idx,
