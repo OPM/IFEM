@@ -890,6 +890,19 @@ public:
   void extractBasis(double u, double v, double w, Vector& N,
                     Matrix& dNdu, Matrix3D& d2Ndu2,
                     bool fromRight = true) const;
+  //! \brief Establishes matrices with basis functions and their derivatives
+  //! up to the third order.
+  //! \param[in] u First parameter value of current integration point
+  //! \param[in] v Second parameter value of current integration point
+  //! \param[in] w Third parameter value of current integration point
+  //! \param[out] N Basis function values
+  //! \param[out] dNdu First derivatives of basis functions
+  //! \param[out] d2Ndu2 Second derivatives of basis functions
+  //! \param[out] d3Ndu3 Third derivatives of basis functions
+  //! \param[in] fromRight If \e true, evaluate from right if at a knot
+  void extractBasis(double u, double v, double w, Vector& N,
+                    Matrix& dNdu, Matrix3D& d2Ndu2, Matrix4D& d3Ndu3,
+                    bool fromRight = true) const;
   //! \brief Establishes a vector with basis function derivatives.
   //! \param[in] u First parameter value of current integration point
   //! \param[in] v Second parameter value of current integration point

@@ -18,7 +18,9 @@
 #include "IntegrationPointCounter.h"
 
 #include <GoTools/geometry/SplineSurface.h>
+#include <GoTools/trivariate/SplineVolume.h>
 #include <array>
+#include <cmath>
 #include <functional>
 
 namespace {
@@ -467,4 +469,132 @@ TEST_CASE("TestASMs3D.PairedDirection")
 TEST_CASE("TestASMs3D.QuadratureChange")
 {
   checkQuadratureChange<ASMCube>(3);
+}
+
+
+TEST_CASE("TestASMs3D.ThirdDerivatives")
+{
+  // The tensor product third derivatives of a curved volume, against the
+  // lower ones of GoTools, and central differences of the second ones
+  const char* g2 = "700 1 0 0\n3 0\n"
+                   "4 3\n0 0 0 0.4 1 1 1\n"
+                   "3 3\n0 0 0 1 1 1\n"
+                   "2 2\n0 0 1 1\n"
+                   "0 0 0\n0.3 0.1 0\n0.7 -0.1 0\n1 0 0\n"
+                   "0 0.5 0.1\n0.4 0.6 0\n0.6 0.4 0.1\n1 0.5 0\n"
+                   "0 1 0\n0.3 1 0\n0.7 1.1 0\n1 1.1 0\n"
+                   "0 0 1\n0.3 0 1\n0.6 0.1 1\n1 0 1.1\n"
+                   "0 0.5 1\n0.3 0.5 1\n0.7 0.6 1.1\n1 0.5 1\n"
+                   "0.1 1 1\n0.4 1 1\n0.6 0.9 1\n1 1 1\n";
+  ASMs3D p;
+  std::stringstream g3(g2);
+  REQUIRE(p.read(g3));
+  REQUIRE(p.generateFEMTopology());
+
+  const RealArray par = GENERATE(RealArray{0.1, 0.2, 0.3},
+                                 RealArray{0.7, 0.4, 0.9});
+  Vector N, N2;
+  Matrix dNdu, dNdu2;
+  Matrix3D d2Ndu2, d2Ndu22;
+  Matrix4D d3Ndu3;
+  p.extractBasis(par[0], par[1], par[2], N, dNdu, d2Ndu2, d3Ndu3);
+  p.extractBasis(par[0], par[1], par[2], N2, dNdu2, d2Ndu22);
+  REQUIRE(N.size() == N2.size());
+  REQUIRE(d3Ndu3.dim(1) == N.size());
+  for (size_t n = 1; n <= N.size(); ++n) {
+    REQUIRE_THAT(N(n), WithinAbs(N2(n), 1e-13));
+    for (size_t a = 1; a <= 3; ++a) {
+      REQUIRE_THAT(dNdu(n,a), WithinAbs(dNdu2(n,a), 1e-12));
+      for (size_t b = 1; b <= 3; ++b)
+        REQUIRE_THAT(d2Ndu2(n,a,b), WithinAbs(d2Ndu22(n,a,b), 1e-11));
+    }
+  }
+
+  double dmax = 0.0;
+  constexpr double h = 1e-5;
+  for (size_t c = 1; c <= 3; ++c) {
+    RealArray parP(par), parM(par);
+    parP[c-1] += h;
+    parM[c-1] -= h;
+    Matrix3D d2P, d2M;
+    p.extractBasis(parP[0], parP[1], parP[2], N2, dNdu2, d2P);
+    p.extractBasis(parM[0], parM[1], parM[2], N2, dNdu2, d2M);
+    for (size_t n = 1; n <= N.size(); ++n)
+      for (size_t a = 1; a <= 3; ++a)
+        for (size_t b = 1; b <= 3; ++b) {
+          REQUIRE_THAT(d3Ndu3(n,a,b,c),
+                       WithinAbs((d2P(n,a,b) - d2M(n,a,b)) / (2.0*h), 1e-5));
+          dmax = std::max(dmax, std::fabs(d3Ndu3(n,a,b,c)));
+        }
+  }
+  REQUIRE(dmax > 1.0);
+}
+
+
+TEST_CASE("TestASMs3D.ThirdDerivativesRational")
+{
+  // The third derivatives of a rational volume with interior knots,
+  // against the lower ones of GoTools, and differences of the second ones
+  const RealArray ku{0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0};
+  const RealArray kv{0.0, 0.0, 0.0, 1.0, 1.0, 1.0};
+  const RealArray kw{0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0};
+  RealArray coefs;
+  for (int k = 0; k < 5; ++k)
+    for (int j = 0; j < 3; ++j)
+      for (int i = 0; i < 4; ++i) {
+        const int idx = i + 4*(j + 3*k);
+        const double wgt = 1.0 + 0.4*std::sin(1.7*idx);
+        coefs.insert(coefs.end(), {wgt*(i/3.0 + 0.05*std::cos(idx)),
+                                   wgt*(j/2.0 + 0.1*i*k/12.0),
+                                   wgt*(k/4.0 + 0.03*j), wgt});
+      }
+  Go::SplineVolume vol(4, 3, 5, 3, 3, 4, ku.begin(), kv.begin(), kw.begin(),
+                       coefs.begin(), 3, true);
+  std::stringstream g2;
+  vol.writeStandardHeader(g2);
+  vol.write(g2);
+  ASMs3D p;
+  REQUIRE(p.read(g2));
+  REQUIRE(p.generateFEMTopology());
+
+  // At the interior knots of u and w, from the left and the right
+  const auto [par, fromRight] =
+    GENERATE(std::make_pair(RealArray{0.3, 0.2, 0.7}, true),
+             std::make_pair(RealArray{0.5, 0.6, 0.4}, true),
+             std::make_pair(RealArray{0.5, 0.6, 0.4}, false));
+  Vector N, N2;
+  Matrix dNdu, dNdu2;
+  Matrix3D d2Ndu2, d2Ndu22;
+  Matrix4D d3Ndu3;
+  p.extractBasis(par[0], par[1], par[2], N, dNdu, d2Ndu2, d3Ndu3, fromRight);
+  p.extractBasis(par[0], par[1], par[2], N2, dNdu2, d2Ndu22, fromRight);
+  REQUIRE(N.size() == N2.size());
+  REQUIRE(d3Ndu3.dim(1) == N.size());
+  for (size_t n = 1; n <= N.size(); ++n) {
+    REQUIRE_THAT(N(n), WithinAbs(N2(n), 1e-13));
+    for (size_t a = 1; a <= 3; ++a) {
+      REQUIRE_THAT(dNdu(n,a), WithinAbs(dNdu2(n,a), 1e-12));
+      for (size_t b = 1; b <= 3; ++b)
+        REQUIRE_THAT(d2Ndu2(n,a,b), WithinAbs(d2Ndu22(n,a,b), 1e-11));
+    }
+  }
+
+  // One-sided differences into the knot span that is evaluated
+  constexpr double h = 1e-6;
+  const double s = fromRight ? h : -h;
+  double dmax = 0.0;
+  for (size_t c = 1; c <= 3; ++c) {
+    RealArray parH(par);
+    parH[c-1] += s;
+    Matrix3D d2H;
+    p.extractBasis(parH[0], parH[1], parH[2], N2, dNdu2, d2H, fromRight);
+    for (size_t n = 1; n <= N.size(); ++n)
+      for (size_t a = 1; a <= 3; ++a)
+        for (size_t b = 1; b <= 3; ++b) {
+          REQUIRE_THAT(d3Ndu3(n,a,b,c),
+                       WithinAbs((d2H(n,a,b) - d2Ndu2(n,a,b)) / s, 1e-3));
+          dmax = std::max(dmax, std::fabs(d3Ndu3(n,a,b,c)));
+        }
+  }
+  REQUIRE(dmax > 1.0);
 }

@@ -41,6 +41,130 @@
 #include <exception>
 
 
+namespace {
+
+// GoTools does not evaluate the third derivatives of a volume basis, so
+// they are built here as tensor products of the univariate derivatives.
+void extractBasis3 (const Go::SplineVolume& vol,
+                    double u, double v, double w, Vector& N,
+                    Matrix& dNdu, Matrix3D& d2Ndu2, Matrix4D& d3Ndu3,
+                    bool fromRight)
+{
+  // The univariate values and derivatives up to the third, interleaved as
+  // [4*i + d] for function i and derivative d
+  const double par[3] = { u, v, w };
+  std::array<RealArray,3> B;
+  int p[3], first[3];
+  for (int d = 0; d < 3; d++)
+  {
+    p[d] = vol.order(d);
+    B[d].resize(4*p[d]);
+  }
+  // The knot interval look-up of GoTools works on a member of the basis
+#pragma omp critical
+  for (int d = 0; d < 3; d++)
+  {
+    const Go::BsplineBasis& basis = vol.basis(d);
+    if (fromRight)
+      basis.computeBasisValues(par[d],B[d].data(),3);
+    else
+      basis.computeBasisValuesLeft(par[d],B[d].data(),3);
+    first[d] = basis.lastKnotInterval() - p[d] + 1;
+  }
+
+  const size_t nen = p[0]*p[1]*p[2];
+  N.resize(nen);
+  dNdu.resize(nen,3);
+  d2Ndu2.resize(nen,3,3);
+  d3Ndu3.resize(nen,3,3,3);
+
+  size_t n = 1;
+  for (int k = 0; k < p[2]; k++)
+    for (int j = 0; j < p[1]; j++)
+      for (int i = 0; i < p[0]; i++, n++)
+      {
+        // The derivative orders of each direction, (a,b,c) for d^(a+b+c)
+        auto D = [&B,i,j,k](int a, int b, int c)
+        {
+          return B[0][4*i+a]*B[1][4*j+b]*B[2][4*k+c];
+        };
+        N(n) = D(0,0,0);
+        for (int x = 1; x <= 3; x++)
+        {
+          int o1[3] = {0,0,0};
+          o1[x-1]++;
+          dNdu(n,x) = D(o1[0],o1[1],o1[2]);
+          for (int y = 1; y <= 3; y++)
+          {
+            int o2[3] = {o1[0],o1[1],o1[2]};
+            o2[y-1]++;
+            d2Ndu2(n,x,y) = D(o2[0],o2[1],o2[2]);
+            for (int z = 1; z <= 3; z++)
+            {
+              int o3[3] = {o2[0],o2[1],o2[2]};
+              o3[z-1]++;
+              d3Ndu3(n,x,y,z) = D(o3[0],o3[1],o3[2]);
+            }
+          }
+        }
+      }
+
+  if (!vol.rational())
+    return;
+
+  // The weights of the functions, in the same order
+  const int n1 = vol.numCoefs(0), n2 = vol.numCoefs(1);
+  const int ndim = vol.dimension() + 1;
+  RealArray wgt;
+  wgt.reserve(nen);
+  for (int k = first[2]; k < first[2]+p[2]; k++)
+    for (int j = first[1]; j < first[1]+p[1]; j++)
+      for (int i = first[0]; i < first[0]+p[0]; i++)
+        wgt.push_back(vol.rcoefs_begin()[((k*n2+j)*n1+i)*ndim+ndim-1]);
+
+  // The weighted B-splines A and their sum W with its derivatives
+  double W = 0.0, W1[3] = {}, W2[3][3] = {}, W3[3][3][3] = {};
+  for (n = 1; n <= nen; n++)
+  {
+    const double wn = wgt[n-1];
+    W += (N(n) *= wn);
+    for (int a = 0; a < 3; a++)
+    {
+      W1[a] += (dNdu(n,a+1) *= wn);
+      for (int b = 0; b < 3; b++)
+      {
+        W2[a][b] += (d2Ndu2(n,a+1,b+1) *= wn);
+        for (int c = 0; c < 3; c++)
+          W3[a][b][c] += (d3Ndu3(n,a+1,b+1,c+1) *= wn);
+      }
+    }
+  }
+
+  // R = A/W by the Leibniz rule of A = R*W, the lower orders first
+  for (n = 1; n <= nen; n++)
+  {
+    const double R = (N(n) /= W);
+    double R1[3], R2[3][3];
+    for (int a = 0; a < 3; a++)
+      R1[a] = (dNdu(n,a+1) = (dNdu(n,a+1) - R*W1[a]) / W);
+    for (int a = 0; a < 3; a++)
+      for (int b = 0; b < 3; b++)
+        R2[a][b] = (d2Ndu2(n,a+1,b+1) = (d2Ndu2(n,a+1,b+1) - R1[a]*W1[b]
+                                         - R1[b]*W1[a] - R*W2[a][b]) / W);
+    for (int a = 0; a < 3; a++)
+      for (int b = 0; b < 3; b++)
+        for (int c = 0; c < 3; c++)
+          d3Ndu3(n,a+1,b+1,c+1) = (d3Ndu3(n,a+1,b+1,c+1)
+                                   - R2[a][b]*W1[c] - R2[a][c]*W1[b]
+                                   - R2[b][c]*W1[a] - R1[a]*W2[b][c]
+                                   - R1[b]*W2[a][c] - R1[c]*W2[a][b]
+                                   - R*W3[a][b][c]) / W;
+  }
+}
+
+}
+
+
 ASMs3D::ASMs3D (unsigned char n_f) : ASMstruct(3,3,n_f), nodeInd(myNodeInd)
 {
   svol = nullptr;
@@ -3870,6 +3994,14 @@ void ASMs3D::extractBasis (double u, double v, double w, Vector& N,
 }
 
 
+void ASMs3D::extractBasis (double u, double v, double w, Vector& N,
+                           Matrix& dNdu, Matrix3D& d2Ndu2, Matrix4D& d3Ndu3,
+                           bool fromRight) const
+{
+  extractBasis3(*svol,u,v,w,N,dNdu,d2Ndu2,d3Ndu3,fromRight);
+}
+
+
 void ASMs3D::extractBasis (double u, double v, double w, int dir, int p,
                            Vector& dN, bool fromRight) const
 {
@@ -4240,7 +4372,12 @@ BasisFunctionVals ASMs3D::BasisFunctionCache::calculatePt (size_t el,
                                         this->getParam(1,elIdx[1],gpIdx[1],reduced),
                                         this->getParam(2,elIdx[2],gpIdx[2],reduced), spline);
     SplineUtils::extractBasis(spline,result.N,result.dNdu,result.d2Ndu2);
-  }
+  } else if (nderiv == 3)
+    extractBasis3(*patch.getBasis(basis),
+                  this->getParam(0,elIdx[0],gpIdx[0],reduced),
+                  this->getParam(1,elIdx[1],gpIdx[1],reduced),
+                  this->getParam(2,elIdx[2],gpIdx[2],reduced),
+                  result.N,result.dNdu,result.d2Ndu2,result.d3Ndu3,true);
 
   return result;
 }
@@ -4289,6 +4426,17 @@ void ASMs3D::BasisFunctionCache::calculateAll ()
       SplineUtils::extractBasis(spl,values[idx].N,values[idx].dNdu,values[idx].d2Ndu2);
       ++idx;
     }
+  }
+  else if (nderiv == 3) {
+    const std::array<RealArray,3>& gp = mainQ->gpar;
+    size_t idx = 0;
+    for (double w : gp[2])
+      for (double v : gp[1])
+        for (double u : gp[0]) {
+          BasisFunctionVals& val = values[idx++];
+          extractBasis3(*patch.getBasis(basis),u,v,w,
+                        val.N,val.dNdu,val.d2Ndu2,val.d3Ndu3,true);
+        }
   }
   if (!reducedQ->gpar[0].empty())
     extract1(reducedQ->gpar[0],reducedQ->gpar[1],reducedQ->gpar[2],valuesRed);
