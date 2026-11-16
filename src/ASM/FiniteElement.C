@@ -374,3 +374,230 @@ void MxFiniteElement::covariantPiolaGradient (const Matrix& Ji,
       }
     }
 }
+
+
+/*!
+  Both mappings are of the form \f$ {\bf N} = A(\xi) \hat{\bf N} \f$, with
+  \f$ A = \frac{1}{|J|} J \f$ for the contravariant mapping and
+  \f$ A = J^{-T} \f$ for the covariant one. The mapped functions are
+  differentiated twice in parameter space by the product rule,
+  \f[ w_{,kl} = A_{,kl} \hat{N} + A_{,k} \hat{N}_{,l} + A_{,l} \hat{N}_{,k}
+      + A \hat{N}_{,kl} \f]
+  and then mapped to Cartesian coordinates through
+  \f[ \frac{\partial^2 w}{\partial X_a \partial X_b} =
+      w_{,kl} \frac{\partial\xi_k}{\partial X_a}
+              \frac{\partial\xi_l}{\partial X_b}
+    + w_{,k} \frac{\partial^2\xi_k}{\partial X_a \partial X_b},
+    \quad
+    \frac{\partial^2\xi_k}{\partial X_a \partial X_b} =
+    -\frac{\partial\xi_k}{\partial X_m} X_{m,pq}
+     \frac{\partial\xi_p}{\partial X_a} \frac{\partial\xi_q}{\partial X_b}. \f]
+  The derivatives of \a A need those of the geometry up to the third order.
+  Each reference function has a single non-zero component, that of its basis,
+  so a function of basis \a c only involves column \a c of \a A.
+*/
+
+bool MxFiniteElement::piolaHessian (const Matrix& Ji, const Matrix& Xnod,
+                                    const BasisValuesPtrs& bfs,
+                                    bool contravariant, bool covariant)
+{
+  const size_t dim = Ji.rows();
+  const BasisFunctionVals& geo = *bfs.back();
+  if (geo.d3Ndu3.empty() || geo.d3Ndu3.dim(4) < dim) {
+    std::cerr <<" *** MxFiniteElement::piolaHessian: Third derivatives of the"
+              <<" geometry basis are required."<< std::endl;
+    return false;
+  }
+  for (size_t b = 1; b <= dim; ++b)
+    if (bfs[b-1]->d2Ndu2.empty()) {
+      std::cerr <<" *** MxFiniteElement::piolaHessian: Second derivatives of"
+                <<" basis "<< b <<" are required."<< std::endl;
+      return false;
+    }
+
+  // Flat indexing of the small dense arrays, 0-based
+  auto i2 = [dim](size_t i, size_t j) { return i*dim + j; };
+  auto i3 = [dim](size_t i, size_t j, size_t k) { return (i*dim + j)*dim + k; };
+  auto i4 = [dim](size_t i, size_t j, size_t k, size_t l)
+  { return ((i*dim + j)*dim + k)*dim + l; };
+
+  // The geometry derivatives, J(i,k) = X_i,k, dJ(i,k,l) = X_i,kl and
+  // d2J(i,k,l,m) = X_i,klm, and the inverse Jacobian G(k,a) = dxi_k/dX_a
+  const size_t nGeo = Xnod.cols();
+  std::vector<double> J(dim*dim,0.0), dJ(dim*dim*dim,0.0), d2J(dim*dim*dim*dim,0.0);
+  std::vector<double> G(dim*dim);
+  for (size_t i = 0; i < dim; ++i)
+  {
+    for (size_t k = 0; k < dim; ++k)
+    {
+      G[i2(i,k)] = Ji(i+1,k+1);
+      for (size_t n = 1; n <= nGeo; ++n)
+      {
+        const double x = Xnod(i+1,n);
+        J[i2(i,k)] += x*geo.dNdu(n,k+1);
+        for (size_t l = 0; l < dim; ++l)
+        {
+          dJ[i3(i,k,l)] += x*geo.d2Ndu2(n,k+1,l+1);
+          for (size_t m = 0; m < dim; ++m)
+            d2J[i4(i,k,l,m)] += x*geo.d3Ndu3(n,k+1,l+1,m+1);
+        }
+      }
+    }
+  }
+
+  // The second derivatives of the parameters w.r.t. the coordinates
+  std::vector<double> d2xi(dim*dim*dim,0.0);
+  for (size_t k = 0; k < dim; ++k)
+    for (size_t a = 0; a < dim; ++a)
+      for (size_t b = 0; b < dim; ++b)
+        for (size_t m = 0; m < dim; ++m)
+          for (size_t p = 0; p < dim; ++p)
+            for (size_t q = 0; q < dim; ++q)
+              d2xi[i3(k,a,b)] -= G[i2(k,m)]*dJ[i3(m,p,q)]*G[i2(p,a)]*G[i2(q,b)];
+
+  // The parametric derivatives of the inverse of J, which is G,
+  // dG_k = -G J_k G and dG_kl = -dG_l J_k G - G J_kl G - G J_k dG_l
+  std::vector<double> dG(dim*dim*dim,0.0), d2G(dim*dim*dim*dim,0.0);
+  for (size_t c = 0; c < dim; ++c)
+    for (size_t i = 0; i < dim; ++i)
+      for (size_t k = 0; k < dim; ++k)
+        for (size_t m = 0; m < dim; ++m)
+          for (size_t n = 0; n < dim; ++n)
+            dG[i3(c,i,k)] -= G[i2(c,m)]*dJ[i3(m,n,k)]*G[i2(n,i)];
+  for (size_t c = 0; c < dim; ++c)
+    for (size_t i = 0; i < dim; ++i)
+      for (size_t k = 0; k < dim; ++k)
+        for (size_t l = 0; l < dim; ++l)
+          for (size_t m = 0; m < dim; ++m)
+            for (size_t n = 0; n < dim; ++n)
+              d2G[i4(c,i,k,l)] -= dG[i3(c,m,l)]*dJ[i3(m,n,k)]*G[i2(n,i)]
+                                + G[i2(c,m)]*d2J[i4(m,n,k,l)]*G[i2(n,i)]
+                                + G[i2(c,m)]*dJ[i3(m,n,k)]*dG[i3(n,i,l)];
+
+  // The mapping A(i,c) and its parametric derivatives dA(i,c,k), d2A(i,c,k,l)
+  std::vector<double> A(dim*dim), dA(dim*dim*dim), d2A(dim*dim*dim*dim);
+  auto mapped = [&](PiolaBasis& P)
+  {
+    size_t np = 0;
+    for (size_t b = 1; b <= dim; ++b)
+      np += this->basis(b).size();
+    P.d2NdX2.resize(dim*dim*dim,np,true);
+
+    std::vector<double> C0(dim*dim*dim), C1(dim*dim*dim*dim), C2(dim*dim);
+    size_t col = 0;
+    for (size_t c = 0; c < dim; ++c)
+    {
+      // The parts of the Hessian of column c of A, which multiply the value,
+      // the parametric gradient and the mapped reference Hessian of a function:
+      // H(i,a,b) = C0(i,a,b) N + C1(i,a,b,m) N_,m + A(i,c) G(k,a) G(l,b) N_,kl
+      for (size_t i = 0; i < dim; ++i)
+        for (size_t a = 0; a < dim; ++a)
+          for (size_t b = 0; b < dim; ++b)
+          {
+            double h0 = 0.0;
+            for (size_t k = 0; k < dim; ++k)
+            {
+              h0 += dA[i3(i,c,k)]*d2xi[i3(k,a,b)];
+              for (size_t l = 0; l < dim; ++l)
+                h0 += d2A[i4(i,c,k,l)]*G[i2(k,a)]*G[i2(l,b)];
+            }
+            C0[i3(i,a,b)] = h0;
+            for (size_t m = 0; m < dim; ++m)
+            {
+              double h1 = A[i2(i,c)]*d2xi[i3(m,a,b)];
+              for (size_t k = 0; k < dim; ++k)
+                h1 += dA[i3(i,c,k)]*(G[i2(k,a)]*G[i2(m,b)] + G[i2(m,a)]*G[i2(k,b)]);
+              C1[i4(i,a,b,m)] = h1;
+            }
+          }
+
+      const BasisFunctionVals& ref = *bfs[c];
+      const Vector& Nhat = this->basis(c+1);
+      for (size_t f = 1; f <= Nhat.size(); ++f)
+      {
+        ++col;
+        // The reference Hessian of this function mapped to Cartesian space
+        for (size_t a = 0; a < dim; ++a)
+          for (size_t b = 0; b < dim; ++b)
+          {
+            double h = 0.0;
+            for (size_t k = 0; k < dim; ++k)
+              for (size_t l = 0; l < dim; ++l)
+                h += ref.d2Ndu2(f,k+1,l+1)*G[i2(k,a)]*G[i2(l,b)];
+            C2[i2(a,b)] = h;
+          }
+        for (size_t a = 0; a < dim; ++a)
+          for (size_t b = 0; b < dim; ++b)
+            for (size_t i = 0; i < dim; ++i)
+            {
+              double h = C0[i3(i,a,b)]*Nhat(f) + A[i2(i,c)]*C2[i2(a,b)];
+              for (size_t m = 0; m < dim; ++m)
+                h += C1[i4(i,a,b,m)]*ref.dNdu(f,m+1);
+              P.d2NdX2(i3(a,b,i)+1,col) = h;
+            }
+      }
+    }
+  };
+
+  if (contravariant)
+  {
+    // A = J/d, with d the determinant of J, whose parametric derivatives are
+    // d_k = d tr(G J_k) and d_kl = d_l tr(G J_k) + d tr(dG_l J_k + G J_kl)
+    const double d = detJxW;
+    std::vector<double> t(dim,0.0), dd(dim), d2d(dim*dim,0.0);
+    for (size_t k = 0; k < dim; ++k)
+      for (size_t c = 0; c < dim; ++c)
+        for (size_t i = 0; i < dim; ++i)
+          t[k] += G[i2(c,i)]*dJ[i3(i,c,k)];
+    for (size_t k = 0; k < dim; ++k)
+      dd[k] = d*t[k];
+    for (size_t k = 0; k < dim; ++k)
+      for (size_t l = 0; l < dim; ++l)
+      {
+        double s = 0.0;
+        for (size_t c = 0; c < dim; ++c)
+          for (size_t i = 0; i < dim; ++i)
+            s += dG[i3(c,i,l)]*dJ[i3(i,c,k)] + G[i2(c,i)]*d2J[i4(i,c,k,l)];
+        d2d[i2(k,l)] = dd[l]*t[k] + d*s;
+      }
+
+    for (size_t i = 0; i < dim; ++i)
+      for (size_t c = 0; c < dim; ++c)
+      {
+        const double a = J[i2(i,c)];
+        A[i2(i,c)] = a/d;
+        for (size_t k = 0; k < dim; ++k)
+        {
+          const double da = dJ[i3(i,c,k)];
+          dA[i3(i,c,k)] = da/d - a*dd[k]/(d*d);
+          for (size_t l = 0; l < dim; ++l)
+            d2A[i4(i,c,k,l)] = d2J[i4(i,c,k,l)]/d
+                             - (da*dd[l] + dJ[i3(i,c,l)]*dd[k])/(d*d)
+                             - a*d2d[i2(k,l)]/(d*d)
+                             + 2.0*a*dd[k]*dd[l]/(d*d*d);
+        }
+      }
+
+    mapped(P_contra);
+  }
+
+  if (covariant)
+  {
+    // A = G^T
+    for (size_t i = 0; i < dim; ++i)
+      for (size_t c = 0; c < dim; ++c)
+      {
+        A[i2(i,c)] = G[i2(c,i)];
+        for (size_t k = 0; k < dim; ++k)
+        {
+          dA[i3(i,c,k)] = dG[i3(c,i,k)];
+          for (size_t l = 0; l < dim; ++l)
+            d2A[i4(i,c,k,l)] = d2G[i4(c,i,k,l)];
+        }
+      }
+
+    mapped(P_co);
+  }
+
+  return true;
+}

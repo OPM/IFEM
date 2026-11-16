@@ -501,8 +501,9 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
 
   for (std::unique_ptr<BasisFunctionCache>& cache : myCache) {
     cache->setIntegrand(&integrand);
-    cache->init(use2ndDer ||
-                (piola && cache->basis == ASM::GEOMETRY_BASIS) ? 2 : 1);
+    // The Piola mapped second derivatives need the third ones of the geometry
+    const bool geo = piola && cache->basis == ASM::GEOMETRY_BASIS;
+    cache->init(geo && use2ndDer ? 3 : (use2ndDer || geo ? 2 : 1));
   }
 
   BasisFunctionCache& cache = *myCache.front();
@@ -618,10 +619,16 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
               // basis function derivatives w.r.t. Cartesian coordinates
               if (!fe.Jacobian(Jac,Xnod,itgBasis,bfs))
                 ok = false;
-              else if (piola)
+              else if (piola) {
                 fe.piolaMapping(Jac,Xnod,bfs,
                                 piolaType & Integrand::CONTRAVARIANT,
                                 piolaType & Integrand::COVARIANT);
+                if (use2ndDer &&
+                    !fe.piolaHessian(Jac,Xnod,bfs,
+                                     piolaType & Integrand::CONTRAVARIANT,
+                                     piolaType & Integrand::COVARIANT))
+                  ok = false;
+              }
 
               // Compute Hessian of coordinate mapping and 2nd order derivatives
               if (use2ndDer && !fe.Hessian(Hess,Jac,Xnod,itgBasis,bfs))
