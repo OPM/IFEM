@@ -2151,17 +2151,60 @@ bool SIMinput::setInitialCondition (SIMdependency* fieldHolder,
 }
 
 
+namespace
+{
+  /*!
+    \brief The vector function of the components of an initial condition.
+  */
+
+  class ComponentFunc : public VecFunc
+  {
+  public:
+    //! \brief The constructor sets the number of components.
+    explicit ComponentFunc(size_t n) : VecFunc(n), comps(n) {}
+
+    //! \brief Defines a component, zero where none is given.
+    void setComponent(size_t c, RealFunc* f) { comps[c].reset(f); }
+
+  protected:
+    //! \brief Evaluates the components at a point.
+    Vec3 evaluate(const Vec3& X) const override
+    {
+      Vec3 result;
+      for (size_t c = 0; c < comps.size() && c < 3; c++)
+        if (comps[c])
+          result[c] = (*comps[c])(X);
+      return result;
+    }
+
+  private:
+    std::vector<std::unique_ptr<RealFunc>> comps; //!< The components
+  };
+}
+
+
 bool SIMinput::setInitialConditions (SIMdependency* fieldHolder)
 {
   if (!fieldHolder)
     fieldHolder = this;
 
   bool result = true;
+  std::map<std::string,ICompVec> mapped;
   for (const std::pair<const std::string,InitialCondVec>& it : myICs)
     if (it.first != "nofile")
       result &= this->setInitialCondition(fieldHolder,it.first,it.second);
     else for (const ICInfo& ic : it.second)
-      result &= this->setInitialFunction(fieldHolder,ic);
+      if (int c = this->mappedComponent(ic); c > 0)
+      {
+        ICompVec& comps = mapped[ic.sim_field];
+        comps.resize(this->getNoSpaceDim(),nullptr);
+        comps[c-1] = &ic;
+      }
+      else
+        result &= this->setInitialFunction(fieldHolder,ic);
+
+  for (const std::pair<const std::string,ICompVec>& it : mapped)
+    result &= this->setInitialMapped(fieldHolder,it.first,it.second);
 
   return result;
 }
@@ -2209,6 +2252,117 @@ bool SIMinput::setInitialFunction (SIMdependency* fieldHolder,
   IFEM::cout << std::endl;
   bool result = fn ? this->project(*field,fn,ic.basis,comp,nFields) : false;
   delete fn;
+  return result;
+}
+
+
+
+int SIMinput::mappedComponent (const ICInfo& ic) const
+{
+  if (!myProblem || !(myProblem->getIntegrandType() & Integrand::PIOLA_MAPPING))
+    return 0;
+
+  // The physical component the basis and the component in it stand for
+  const int c = ic.basis + std::max(static_cast<int>(ic.component),1) - 1;
+  if (ic.basis < 1 || c > static_cast<int>(this->getNoSpaceDim()))
+    return 0;
+
+  for (const ASMbase* pch : myModel)
+    if (pch->dofsFollowParametrization(ic.basis))
+      return c;
+
+  return 0;
+}
+
+
+bool SIMinput::setInitialMapped (SIMdependency* fieldHolder,
+                                 const std::string& name,
+                                 const ICompVec& comps)
+{
+  // Do we have this field?
+  RealArray* field = fieldHolder->getField(name);
+  if (!field)
+    return true;
+
+  // The fit is injected over the degrees of freedom of the mapped bases
+  if (field->size() != this->getNoDOFs())
+  {
+    std::cerr <<" *** SIMinput::setInitialMapped: \""<< name <<"\" is not"
+              <<" the solution, which is the only vector a Piola mapped\n"
+              <<"     pair can project an initial condition onto."<< std::endl;
+    return false;
+  }
+
+  // The fit is solved with whatever this simulator gives a projection
+  GlbL2::Guard guard;
+  GlbL2::SolverParams = myGl2Params;
+  GlbL2::Adm = &adm;
+
+  const size_t nsd = this->getNoSpaceDim();
+
+  // The fit gives each mapped basis one value to the node, which is what
+  // the mapping carries: a basis of more fields is refused here as it is
+  // where the mapped solution is evaluated
+  for (size_t b = 1; b <= nsd; b++)
+    if (this->getNoFields(b) != 1)
+    {
+      std::cerr <<" *** SIMinput::setInitialMapped: Piola mapping requires a"
+                <<" single field on each mapped basis, and basis "<< b
+                <<" has "<< this->getNoFields(b) <<"."<< std::endl;
+      return false;
+    }
+
+  bool parsed = true;
+  ComponentFunc fn(nsd);
+  for (size_t c = 0; c < nsd && c < comps.size(); c++)
+    if (const ICInfo* ic = comps[c]; ic)
+    {
+      IFEM::cout <<"\nLoading initial condition for \""<< name
+                 <<"\" mapped component "<< c+1
+                 <<"\nfrom "<< ic->file_field <<" function";
+      RealFunc* f = utl::parseRealFunc(ic->function,ic->file_field);
+      IFEM::cout << std::endl;
+      if (f)
+        fn.setComponent(c,f);
+      else
+        parsed = false; // a component which is given but unreadable is not
+    }                   // the zero a component left out stands for
+
+  if (!parsed)
+    return false;
+
+  const int mapping = myProblem->getIntegrandType() & Integrand::PIOLA_MAPPING;
+
+  bool result = true;
+  for (ASMbase* pch : myModel)
+  {
+    // The condition is placed at the start, which is the time the patches
+    // are asked whether they are active at: the flag they cache says they
+    // are until something has asked
+    if (pch->empty() || pch->inActive(0.0))
+      continue; // skip empty or inactive patches
+
+    Vector coefs;
+    if (!pch->L2projectionPiola(coefs,fn,mapping))
+    {
+      std::cerr <<" *** SIMinput::setInitialMapped: Failed to project the"
+                <<" initial condition of \""<< name <<"\" onto the mapped"
+                <<" bases of patch "<< pch->idx+1 <<"."<< std::endl;
+      result = false;
+      continue;
+    }
+
+    // The coefficients of each mapped basis
+    size_t ofs = 0;
+    for (size_t b = 1; b <= nsd; b++)
+    {
+      const size_t n = pch->getNoNodes(b);
+      RealArray bcoefs(coefs.begin()+ofs, coefs.begin()+ofs+n);
+      result &= pch->injectNodeVec(bcoefs,*field,1,b);
+      ofs += n;
+    }
+  }
+
   return result;
 }
 

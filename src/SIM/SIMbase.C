@@ -50,20 +50,6 @@ bool SIMbase::preserveNOrder  = false;
 bool SIMbase::ignoreDirichlet = false;
 
 
-namespace
-{
-  //! \brief Helper struct ensuring GlbL2 pointers are nullified when leaving.
-  struct GlbL2guard
-  {
-    ~GlbL2guard()
-    {
-      GlbL2::SolverParams = nullptr;
-      GlbL2::Adm = nullptr;
-    }
-  };
-}
-
-
 SIMbase::SIMbase (IntegrandBase* itg) : g2l(&myGlb2Loc)
 {
   nsd = 3;
@@ -2666,7 +2652,7 @@ bool SIMbase::project (Matrix& ssol, const Vector& psol,
       if (!pch->empty())
         ngNodes += pch->getNoProjectionNodes();
 
-  GlbL2guard guard;
+  GlbL2::Guard guard;
   if (method == SIMoptions::DGL2 || method == SIMoptions::CGL2)
   {
     // Set integration scheme for recovery
@@ -2815,7 +2801,7 @@ bool SIMbase::project (RealArray& values, const FunctionBase* f,
                        int basis, int iField, int nFields,
                        SIMoptions::ProjectionMethod method, double time) const
 {
-  GlbL2guard guard;
+  GlbL2::Guard guard;
   if (method >= SIMoptions::DGL2 && method <= SIMoptions::CGL2_INT)
   {
     // Set global solver parameters associated with this simulator

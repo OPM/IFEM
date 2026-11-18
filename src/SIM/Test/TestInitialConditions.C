@@ -171,6 +171,80 @@ public:
 };
 
 
+//! \brief An integrand over a pair whose velocity bases are Piola mapped.
+//! \details Each of the first two bases carries one component of the mapped
+//! velocity and the third the pressure, as a div-compatible pair does.
+class PiolaIntegrand : public IntegrandBase
+{
+public:
+  //! \brief The constructor forwards to the base class.
+  explicit PiolaIntegrand(int dim) : IntegrandBase(dim) {}
+
+  //! \brief The velocity is carried to the physical field by the mapping.
+  int getIntegrandType() const override { return Integrand::CONTRAVARIANT; }
+
+  //! \brief Returns the number of primary fields, basis by basis.
+  size_t getNoFields(int fld) const override
+  {
+    return fld == 0 ? 3 : (fld < 4 ? 1 : 0);
+  }
+
+  //! \brief Names the field, which is what the condition asks for it by.
+  std::string getField1Name(size_t, const char* prefix) const override
+  {
+    return prefix ? std::string(prefix) + " u" : "u";
+  }
+};
+
+
+//! \brief A simulator over a parallelogram carrying a Piola mapped pair.
+//! \details The mapping is X = u (2,0) + v (1,3), so the adjugate of its
+//! Jacobian is [[3,-1],[0,2]] and a velocity constant in the physical
+//! components pulls back to one constant in the parameters, which the
+//! mapped bases carry exactly. The degree is the lowest a compatible pair
+//! is built over, the control points evenly spaced so that the mapping is
+//! the affine one all the same.
+class PiolaSIM : public SIM2D
+{
+public:
+  //! \brief Builds the pair and registers the solution.
+  //! \param[in] gauss The quadrature rule to ask for, none for the default
+  explicit PiolaSIM(const char* gauss = nullptr) : SIM2D(CharVec{1,1,1}),
+               oldType(ASMmxBase::Type), oldItgBasis(ASMmxBase::itgBasis)
+  {
+    ASMmxBase::Type = ASMmxBase::DIV_COMPATIBLE;
+    myProblem = new PiolaIntegrand(2);
+    REQUIRE(this->loadXML("<geometry><patches>200 1 0 0|2 0|3 3|"
+                          "0 0 0 1 1 1|3 3|0 0 0 1 1 1|"
+                          "0 0|1 0|2 0|0.5 1.5|1.5 1.5|2.5 1.5|1 3|2 3|3 3|"
+                          "</patches></geometry>"));
+    if (gauss)
+      REQUIRE(this->loadXML((std::string("<discretization>") + gauss +
+                             "</discretization>").c_str()));
+    REQUIRE(this->preprocess());
+    sol.resize(this->getNoDOFs());
+    std::fill(sol.begin(),sol.end(),-1.0);
+    this->registerField("solution",sol);
+  }
+
+  //! \brief The destructor leaves the mixed settings as it found them.
+  virtual ~PiolaSIM()
+  {
+    ASMmxBase::Type = oldType;
+    ASMmxBase::itgBasis = oldItgBasis;
+  }
+
+  //! \brief Returns the name the writer puts on the bases.
+  std::string getName() const override { return "Piola"; }
+
+  Vector sol; //!< The solution of the pair
+
+private:
+  ASMmxBase::MixedType oldType; //!< The mixed type the pair was built over
+  char oldItgBasis; //!< The integration basis it was built over
+};
+
+
 //! \brief Removes the file it names when it goes out of scope.
 class ScratchFile
 {
@@ -463,6 +537,149 @@ TEST_CASE("TestInitialConditions.FunctionOntoAComponentTheFieldLacks")
   REQUIRE(sim.loadXML("<initialcondition field='scalar' type='expression'"
                       " comp='2'>x</initialcondition>"));
   REQUIRE(!sim.setInitialConditions());
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoAPiolaMappedVelocity")
+{
+  // The components of the physical velocity, one to each mapped basis
+  PiolaSIM sim;
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='1'>1</initialcondition>"));
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='2'>2</initialcondition>"));
+  REQUIRE(sim.setInitialConditions());
+
+  // The adjugate of the Jacobian against it, which is what the bases carry:
+  // (3*1 - 1*2, 2*2), and not the (1,2) the velocity itself reads
+  const size_t n1 = sim.getNoNodes(1);
+  const size_t n2 = sim.getNoNodes(2);
+  REQUIRE(sim.sol.size() > n1 + n2);
+  for (size_t n = 0; n < n1; n++)
+    REQUIRE_THAT(sim.sol[n], WithinAbs(1.0, 1.0e-10));
+  for (size_t n = n1; n < n1 + n2; n++)
+    REQUIRE_THAT(sim.sol[n], WithinAbs(4.0, 1.0e-10));
+
+  // The pressure is no part of the field the mapping carries
+  for (size_t n = n1 + n2; n < sim.sol.size(); n++)
+    REQUIRE(sim.sol[n] == -1.0);
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoOneMappedComponent")
+{
+  // A component left out is zero, the fit being over the whole velocity
+  PiolaSIM sim;
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='2'>2</initialcondition>"));
+  REQUIRE(sim.setInitialConditions());
+
+  const size_t n1 = sim.getNoNodes(1);
+  const size_t n2 = sim.getNoNodes(2);
+  for (size_t n = 0; n < n1; n++)
+    REQUIRE_THAT(sim.sol[n], WithinAbs(-2.0, 1.0e-10));
+  for (size_t n = n1; n < n1 + n2; n++)
+    REQUIRE_THAT(sim.sol[n], WithinAbs(4.0, 1.0e-10));
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoAMappedComponentThePairLacks")
+{
+  // The second component of a mapped basis which carries one is no part of
+  // the velocity, and is left to the path which places a component of a
+  // basis rather than gathered into the fit over the mapped ones
+  PiolaSIM sim;
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='2' comp='2'>2</initialcondition>"));
+  REQUIRE(sim.setInitialConditions());
+
+  for (size_t n = 0; n < sim.getNoNodes(1); n++)
+    REQUIRE(sim.sol[n] == -1.0);
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoAPiolaFieldOfItsOwn")
+{
+  // A field of its own is not laid out over the bases of the pair, and the
+  // injection of the fit indexes it as if it were, so it is refused
+  PiolaSIM sim;
+  Vector own(sim.getNoNodes(1));
+  std::fill(own.begin(),own.end(),-1.0);
+  sim.registerField("own",own);
+  REQUIRE(sim.loadXML("<initialcondition field='own' type='expression'"
+                      " basis='1'>1</initialcondition>"));
+  REQUIRE(!sim.setInitialConditions());
+
+  for (double v : own)
+    REQUIRE(v == -1.0);
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoAMappedBasisWhichCannotBeRead")
+{
+  // A component left out of the fit is zero, so one which is given and
+  // cannot be read must stop the run rather than pass for the same thing
+  PiolaSIM sim;
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='1'>1|2</initialcondition>"));
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='2'>2</initialcondition>"));
+  REQUIRE(!sim.setInitialConditions());
+
+  for (double v : sim.sol)
+    REQUIRE(v == -1.0);
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoThePressureOfAPiolaPair")
+{
+  // The pressure is on no mapped basis, so it is placed as on any pair
+  PiolaSIM sim;
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " basis='3'>x+2*y</initialcondition>"));
+  REQUIRE(sim.setInitialConditions());
+
+  const size_t nv = sim.getNoNodes(1) + sim.getNoNodes(2);
+  for (size_t n = 0; n < nv; n++)
+    REQUIRE(sim.sol[n] == -1.0);
+  for (size_t n = nv; n < sim.sol.size(); n++)
+    REQUIRE(sim.sol[n] != -1.0);
+}
+
+
+TEST_CASE("TestInitialConditions.TheFitIsIntegratedOverTheMappedBases")
+{
+  // A rule asked for by the order of the integration basis is the order of
+  // the pressure, which is below the bases the fit is taken over. This
+  // field pulls back to (x^3,y^3), which those bases do not carry, so the
+  // fit is one and not an interpolation, and both sides of it are
+  // polynomials the rule of the mapped bases integrates exactly. What the
+  // fit gives is then what a finer rule gives, which a rule of the pressure
+  // basis does not: there it is integrated short, and on this one element
+  // it has fewer points than the mapped bases have functions.
+  const char* u = "<initialcondition field='solution' type='expression'"
+                  " basis='1'>(x*x*x + 0.5*y*y*y)/3</initialcondition>";
+  const char* v = "<initialcondition field='solution' type='expression'"
+                  " basis='2'>0.5*y*y*y</initialcondition>";
+
+  PiolaSIM coarse("<nGauss default='0'/>");
+  REQUIRE(coarse.loadXML(u));
+  REQUIRE(coarse.loadXML(v));
+  REQUIRE(coarse.setInitialConditions());
+
+  PiolaSIM fine("<nGauss>6</nGauss>");
+  REQUIRE(fine.loadXML(u));
+  REQUIRE(fine.loadXML(v));
+  REQUIRE(fine.setInitialConditions());
+
+  const size_t nv = coarse.getNoNodes(1) + coarse.getNoNodes(2);
+  REQUIRE(fine.sol.size() == coarse.sol.size());
+  for (size_t n = 0; n < nv; n++)
+  {
+    CAPTURE(n);
+    REQUIRE(coarse.sol[n] != -1.0);
+    REQUIRE_THAT(coarse.sol[n], WithinAbs(fine.sol[n], 1.0e-10));
+  }
 }
 
 

@@ -29,6 +29,20 @@ namespace GlbL2 //! Global control parameters for L2-projection
   extern LinAlg::MatrixType MatrixType;
   extern LinSolParams*      SolverParams;
   extern const ProcessAdm*  Adm;
+
+  /*!
+    \brief Helper struct ensuring the pointers are nullified when leaving.
+  */
+
+  struct Guard
+  {
+    //! \brief The destructor nullifies the pointers.
+    ~Guard()
+    {
+      SolverParams = nullptr;
+      Adm = nullptr;
+    }
+  };
 }
 
 

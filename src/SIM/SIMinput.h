@@ -58,6 +58,7 @@ public:
                                             sim_field(f), file_field(f) {}
   };
   typedef std::vector<ICInfo> InitialCondVec; //!< Convenience declaration
+  typedef std::vector<const ICInfo*> ICompVec; //!< Convenience declaration
   typedef std::vector<unsigned char> CharVec; //!< Convenience declaration
   typedef std::pair<int,Vec3>        IdxVec3; //!< Convenience declaration
 
@@ -331,6 +332,16 @@ private:
   //! \param fieldHolder The SIM-object to inject the initial condition into
   //! \param[in] ic Initial condition information
   bool setInitialFunction(SIMdependency* fieldHolder, const ICInfo& ic);
+  //! \brief Returns the physical component of a mapped initial condition.
+  //! \param[in] ic Initial condition information
+  //! \return The component, or zero if the basis it is on is not mapped
+  int mappedComponent(const ICInfo& ic) const;
+  //! \brief Sets the initial condition of a Piola mapped velocity.
+  //! \param fieldHolder The SIM-object to inject the initial condition into
+  //! \param[in] name The name of the field in the %SIM class
+  //! \param[in] comps Initial condition information, component by component
+  bool setInitialMapped(SIMdependency* fieldHolder, const std::string& name,
+                        const ICompVec& comps);
   //! \brief Returns the components of a field.
   //! \param[in] field The field
   //! \param[in] basis The basis
