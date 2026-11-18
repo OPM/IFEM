@@ -23,11 +23,12 @@
 #include "Function.h"
 #include "Profiler.h"
 #include "SparseMatrix.h"
+#include "ProcessAdm.h"
 #ifdef HAS_PETSC
 #include "PETScMatrix.h"
 #include "LinSolParams.h"
-#include "ProcessAdm.h"
 #endif
+#include <algorithm>
 #include <numeric>
 
 
@@ -537,6 +538,154 @@ namespace
     SparseMatrix& A; //!< Reference to left-hand-side matrix
     StdVector&    B; //!< Reference to right-hand-side vector
   };
+
+
+  /*!
+    \brief Local integral container class for the L2-projection of a function
+    onto the Piola mapped bases.
+  */
+
+  class PiolaL2Mats : public ElmMats
+  {
+  public:
+    //! \brief The constructor sizes the element matrix and vector.
+    //! \param[in] nen Number of element nodes of the Piola mapped bases
+    explicit PiolaL2Mats(size_t nen)
+    {
+      this->resize(1,1);
+      this->redim(nen);
+    }
+
+    IntVec mnpc; //!< Element nodes of the Piola mapped bases
+  };
+
+
+  /*!
+    \brief Integrand for the L2-projection of a vector function onto the
+    Piola mapped bases of a mixed patch.
+  */
+
+  class PiolaL2 : public Integrand
+  {
+  public:
+    //! \brief The constructor binds the function and the mapping.
+    //! \param[in] func The vector function to project
+    //! \param[in] mapping The Piola mapping, contravariant or covariant
+    //! \param[in] nsd Number of spatial dimensions, and mapped bases
+    PiolaL2(const FunctionBase& func, int mapping, size_t nsd)
+      : f(func), piola(mapping), nsd(nsd) {}
+
+    //! \brief Returns current solution mode.
+    SIM::SolutionMode getMode(bool) const override { return SIM::RECOVERY; }
+
+    //! \brief Defines which FE quantities are needed by the integrand.
+    int getIntegrandType() const override { return piola; }
+
+    using Integrand::getLocalIntegral;
+    //! \brief Returns a local integral object for the given element.
+    //! \param[in] nen Number of nodes on element for each basis
+    LocalIntegral* getLocalIntegral(const std::vector<size_t>& nen,
+                                    size_t, bool) const override
+    {
+      return new PiolaL2Mats(std::accumulate(nen.begin(),nen.begin()+nsd,
+                                             size_t(0)));
+    }
+
+    //! \brief Returns a local integral object for the given element.
+    LocalIntegral* getLocalIntegral(size_t, size_t, bool) const override
+    {
+      return nullptr; // only mixed patches have Piola mapped bases
+    }
+
+    using Integrand::initElement;
+    //! \brief Initializes current element for numerical integration (mixed).
+    //! \param[in] MNPC1 Matrix of nodal point correspondance for the element
+    //! \param[in] elem_sizes Size of each basis on the element
+    //! \param elmInt Local integral for element
+    bool initElement(const IntVec& MNPC1, const MxFiniteElement&,
+                     const uIntVec& elem_sizes, const uIntVec&,
+                     LocalIntegral& elmInt) override
+    {
+      PiolaL2Mats& pl2 = static_cast<PiolaL2Mats&>(elmInt);
+      const size_t nen = std::accumulate(elem_sizes.begin(),
+                                         elem_sizes.begin()+nsd, size_t(0));
+      pl2.mnpc.assign(MNPC1.begin(),MNPC1.begin()+nen);
+      return true;
+    }
+
+    //! \brief Dummy implementation.
+    bool initElement(const IntVec&, const FiniteElement&, const Vec3&, size_t,
+                     LocalIntegral&) override { return false; }
+    //! \brief Dummy implementation.
+    bool initElement(const IntVec&, LocalIntegral&) override { return false; }
+    //! \brief Dummy implementation.
+    bool initElement(const IntVec&, const uIntVec&, const uIntVec&,
+                     LocalIntegral&) override { return false; }
+    //! \brief Dummy implementation.
+    bool initElementBou(const IntVec&,
+                        LocalIntegral&) override { return false; }
+    //! \brief Dummy implementation.
+    bool initElementBou(const IntVec&, const uIntVec&, const uIntVec&,
+                        LocalIntegral&) override { return false; }
+
+    using Integrand::evalIntMx;
+    //! \brief Evaluates the integrand at an interior point.
+    //! \param elmInt The local integral object to receive the contributions
+    //! \param[in] fe Mixed finite element data of current integration point
+    //! \param[in] X Cartesian coordinates of current integration point
+    bool evalIntMx(LocalIntegral& elmInt, const MxFiniteElement& fe,
+                   const Vec3& X) const override
+    {
+      PiolaL2Mats& pl2 = static_cast<PiolaL2Mats&>(elmInt);
+      const Matrix& P = (piola & CONTRAVARIANT) ? fe.P_contra.N : fe.P_co.N;
+      const RealArray u = f.getValue(X);
+      if (u.size() < nsd)
+        return false;
+
+      // The mass matrix of the mapped functions, and the function against them
+      pl2.A.front().multiply(P,P,true,false,true,fe.detJxW);
+      for (size_t i = 1; i <= P.cols(); i++)
+        for (size_t k = 1; k <= nsd; k++)
+          pl2.b.front()(i) += P(k,i)*u[k-1]*fe.detJxW;
+
+      return true;
+    }
+
+  private:
+    const FunctionBase& f; //!< The vector function to project
+    int  piola; //!< The Piola mapping
+    size_t nsd; //!< Number of spatial dimensions
+  };
+
+
+  /*!
+    \brief Global integral container class for the L2-projection onto the
+    Piola mapped bases.
+  */
+
+  class PiolaL2GlobalInt : public GlobalIntegral
+  {
+  public:
+    //! \brief The constructor initializes the system references.
+    //! \param[in] sysA Left-hand-side matrix of the projection
+    //! \param[in] sysB Right-hand-side vector of the projection
+    //! \param[in] nnod Number of nodes of the mapped bases
+    PiolaL2GlobalInt(SystemMatrix& sysA, SystemVector& sysB, size_t nnod)
+      : A(sysA), B(sysB), npnod(nnod) {}
+
+    //! \brief Adds a LocalIntegral object into a corresponding global object.
+    bool assemble(const LocalIntegral* elmObj, int) override
+    {
+      const PiolaL2Mats* elm = static_cast<const PiolaL2Mats*>(elmObj);
+      B.assemble(Vectors(1,elm->b.front()),elm->mnpc,npnod);
+      return A.assemble(elm->A.front(),elm->mnpc);
+    }
+
+  private:
+    SystemMatrix& A;  //!< Reference to left-hand-side matrix
+    SystemVector& B;  //!< Reference to right-hand-side vector
+    size_t    npnod;  //!< Number of nodes of the mapped bases
+  };
 }
 
 
@@ -591,6 +740,126 @@ bool ASMbase::L2projection (const std::vector<Matrix*>& fVals,
 
   gl2.preAssemble(MNPC,this->getNoElms(true),this->getElementActivator());
   return this->integrate(gl2,dummy,TimeDomain(t)) && gl2.solve(fVals);
+}
+
+
+bool ASMbase::L2projectionPiola (Vector& coefs, const FunctionBase& func,
+                                 int mapping, double t)
+{
+  if (this->empty()) return true; // silently ignore empty patches
+
+  PROFILE2("ASMbase::globalL2");
+
+  // A model partitioned over its elements integrates the elements of the
+  // rank and no others, so a system which is not distributed holds a part
+  // of the mass matrix and solves against that part
+  if (GlbL2::Adm && GlbL2::Adm->dd.isPartitioned() &&
+      GlbL2::MatrixType != LinAlg::PETSC)
+  {
+    std::cerr <<" *** ASMbase::L2projectionPiola: A model partitioned over"
+              <<" its elements needs a distributed solver."
+              <<"\n     Give the projection one with"
+              <<" l2class=\"petsc\" on the linear solver."<< std::endl;
+    return false;
+  }
+
+  const size_t nsd = this->getNoSpaceDim();
+  size_t n = 0;
+  for (size_t b = 1; b <= nsd; b++)
+    n += this->getNoNodes(b);
+
+  std::vector<IntVec> mnpc(MNPC.size());
+  for (size_t e = 0; e < MNPC.size(); e++)
+    for (int node : MNPC[e])
+      if (node >= 0 && static_cast<size_t>(node) < n)
+        mnpc[e].push_back(node);
+
+  int p1 = 0, p2 = 0, p3 = 0, p = 0;
+  for (size_t b = 1; b <= nsd; b++)
+    if (this->getOrder(p1,p2,p3,b))
+      p = std::max({p,p1,p2,p3});
+
+  this->getOrder(p1,p2,p3,ASM::INTEGRATION_BASIS);
+  const int ng = std::max(p,this->getNoGaussPt(std::max({p1,p2,p3})));
+  const int ngPatch = nGauss;
+  if (ng > 0 && ng < 11)
+    this->setGauss(ng);
+
+#ifdef HAS_PETSC
+  ProcessAdm singleAdm;
+#endif
+  SystemMatrix* A;
+  SystemVector* B;
+  switch (GlbL2::MatrixType) {
+  case LinAlg::UMFPACK:
+    A = new SparseMatrix(n,n,SparseMatrix::UMFPACK);
+    B = new StdVector(n);
+    break;
+
+#ifdef HAS_PETSC
+  case LinAlg::PETSC:
+    if (GlbL2::SolverParams && GlbL2::Adm)
+    {
+      const bool useAdm = neighbors.empty() && mnpc.size() == nel;
+      const ProcessAdm& adm = GlbL2::Adm->dd.isPartitioned() ? *GlbL2::Adm
+                                                             : singleAdm;
+
+      // The graph is asked for by a basis of its own number, since the
+      // integration basis is given its elements by the numbers they have
+      // in the model and this graph holds those of the patch
+      IntMat neighs;
+      if (adm.dd.isPartitioned() && !useAdm && adm.getProcId() == 0)
+      {
+        neighs.resize(mnpc.size());
+        this->getElmConnectivities(neighs,1);
+      }
+
+      PETScMatrix* Ap;
+      A = Ap = new PETScMatrix(adm,*GlbL2::SolverParams);
+      Ap->init(n,&mnpc,&neighs,useAdm ? &adm.dd.getElms() : nullptr);
+      B = new PETScVectors(*Ap,1);
+      break;
+    }
+#endif
+
+  default:
+    A = new SparseMatrix(n,n,SparseMatrix::SUPERLU);
+    B = new StdVector(n);
+  }
+
+  // An equation no element reaches is given a diagonal so that the rest
+  // can be solved for, which the flags of one rank cannot decide on a
+  // system shared with the others: an equation reached from another rank
+  // alone would be penalized here as if nothing reached it
+  if (this->getElementActivator() &&
+      !(GlbL2::Adm && GlbL2::Adm->dd.isPartitioned()))
+    A->initNonZeroEqs();
+
+  A->preAssemble(mnpc,this->getNoElms(true));
+
+  PiolaL2 pl2(func,mapping & Integrand::PIOLA_MAPPING,nsd);
+  PiolaL2GlobalInt glb(*A,*B,n);
+  bool ok = this->integrate(pl2,glb,TimeDomain(t));
+  ok &= A->endAssembly();
+  ok &= B->endAssembly();
+
+#if defined(HAS_PETSC) || defined(HAVE_MPI)
+  // Every rank of a distributed system goes into the solve together, so one
+  // which has nothing to solve with has to say so rather than step aside
+  if (GlbL2::Adm && GlbL2::Adm->dd.isPartitioned())
+    ok = GlbL2::Adm->allReduce(ok ? 1 : 0, MPI_MIN) > 0;
+#endif
+
+  Matrix sol;
+  ok = ok && A->solve(*B,sol);
+  if (ok)
+    coefs = sol.getRow(1);
+
+  delete A;
+  delete B;
+
+  this->setGauss(ngPatch);
+  return ok;
 }
 
 
