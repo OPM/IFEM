@@ -16,6 +16,7 @@
 #include "Test/ASMSquare.h"
 #include "LR/ASMu2Dmx.h"
 #include <sstream>
+#include <string>
 
 class ASMuSquare : public ASMu2D
 {
@@ -39,20 +40,26 @@ public:
   static constexpr auto quad = ASMSquare::quad;
   static constexpr auto quadv = ASMSquare::quadv;
 
-  explicit ASMuSquare(unsigned char n_f = 2,
-                      double xshift = 0.0,
-                      double yshift = 0.0)
-    : ASMu2D(2,n_f)
+  //! \brief Returns the geometry of the bi-unit square, for other patches.
+  static std::string squareGeometry(double xshift = 0.0, double yshift = 0.0)
   {
     auto&& addLine = [](double x, double y)
     {
       return std::to_string(x) + " " + std::to_string(y) + '\n';
     };
-    std::stringstream geo("200 1 0 0\n2 0\n2 2\n0 0 1 1\n2 2\n0 0 1 1\n" +
-                          addLine(xshift,     yshift) +
-                          addLine(xshift+1.0, yshift) +
-                          addLine(xshift,     yshift+1.0) +
-                          addLine(xshift+1.0, yshift+1.0));
+    return std::string("200 1 0 0\n2 0\n2 2\n0 0 1 1\n2 2\n0 0 1 1\n") +
+           addLine(xshift,     yshift) +
+           addLine(xshift+1.0, yshift) +
+           addLine(xshift,     yshift+1.0) +
+           addLine(xshift+1.0, yshift+1.0);
+  }
+
+  explicit ASMuSquare(unsigned char n_f = 2,
+                      double xshift = 0.0,
+                      double yshift = 0.0)
+    : ASMu2D(2,n_f)
+  {
+    std::stringstream geo(squareGeometry(xshift,yshift));
     this->read(geo);
   }
 

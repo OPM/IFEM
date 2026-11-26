@@ -91,6 +91,51 @@ TEST_CASE("TestASMs2D.ConstrainEdgeOpen")
 }
 
 
+TEST_CASE("TestASMs2D.ConstrainEdgeHalfOpen")
+{
+  ASM2DTests<ASMSquare>::ConstrainEdgeHalfOpen();
+}
+
+
+TEST_CASE("TestASMs2D.ConstrainEdgeHalfOpenLeftHanded")
+{
+  // The same square, modelled the other way round. The patch walks its v
+  // backwards to correct for that, and an end point a condition gives up
+  // is still the one the model names
+  ASM2DTests<ASMSquareLH>::ConstrainEdgeHalfOpenSwapped();
+}
+
+
+TEST_CASE("TestASMs2D.ConstrainEdgeLocalHalfOpen")
+{
+  ASM2DTests<ASMSquare>::ConstrainEdgeLocalHalfOpen();
+}
+
+
+TEST_CASE("TestASMs2D.ConstrainEdgeLocalHalfOpenLeftHanded")
+{
+  ASM2DTests<ASMSquareLH>::ConstrainEdgeLocalHalfOpen();
+}
+
+
+TEST_CASE("TestASMs2D.ConstrainEdgeClampedLeftHanded")
+{
+  // A clamped edge fixes the line of nodes just inside it as well, and
+  // the end point it gives up is the one the model names
+  ASMbase::resetNumbering();
+  ASMSquareC1LH pch;
+  REQUIRE(pch.raiseOrder(1,1));
+  REQUIRE(pch.uniformRefine(0,2));
+  REQUIRE(pch.uniformRefine(1,2));
+  REQUIRE(pch.generateFEMTopology());
+  REQUIRE(pch.isSwapped());
+  pch.constrainEdge(-1,ASM::OPEN_START,1001,0,1);
+
+  CHECK_FALSE(pch.isFixed(pch.getCorner(-1,-1,1),1));
+  CHECK(pch.isFixed(pch.getCorner(-1,1,1),1));
+}
+
+
 TEST_CASE("TestASMs2D.ElementConnectivities")
 {
   const auto ref = std::array{

@@ -10,12 +10,18 @@
 //!
 //==============================================================================
 
+#include "SAM.h"
+#include "SIM1D.h"
 #include "SIM2D.h"
 #include "SIM3D.h"
 #include "ASMmxBase.h"
 #include "IntegrandBase.h"
 
 #include "Catch2Support.h"
+
+#include <array>
+#include <fstream>
+#include <memory>
 
 
 template<class Dim> class TestProjectSIM : public Dim
@@ -81,6 +87,261 @@ TEST_CASE("TestSIM2D.UniqueBoundaryNodes")
 
   std::sort(vec.begin(), vec.end());
   REQUIRE(std::unique(vec.begin(), vec.end()) == vec.end());
+}
+
+
+TEST_CASE("TestSIM2D.ClosureValues")
+{
+  // Which end points a condition gives up is stated by the closure. What it
+  // does with them is the constraint layer's business and is checked there;
+  // what matters here is that the three ways of saying it are understood and
+  // that anything else is refused rather than quietly taken for the whole.
+  auto model = [](const char* closure)
+  {
+    std::string xml = "<geometry><refine patch='1' u='3' v='3'/>"
+                      "<topologysets><set name='side' type='edge'";
+    if (closure) xml += std::string(" closure='") + closure + "'";
+    return xml + "><item patch='1'>1</item></set></topologysets></geometry>";
+  };
+
+  for (const char* closure : std::array<const char*,4>{nullptr,"open","start","end"})
+  {
+    INFO("closure " << (closure ? closure : "(none)"));
+    SIM2D sim(1);
+    REQUIRE(sim.loadXML(model(closure).c_str()));
+    REQUIRE(sim.createFEMmodel());
+  }
+
+  SIM2D bad(1);
+  REQUIRE_FALSE(bad.loadXML(model("sideways").c_str()));
+}
+
+
+TEST_CASE("TestSIM.ClosureOfAnItemWithoutEndsIsIgnored")
+{
+  // A closure gives up an end point of a boundary item. The whole of a
+  // patch is bounded by items rather than by two points, so it has none,
+  // and a closure written on one is read as the closed item it is.
+  auto model = [](const char* type)
+  {
+    return std::string("<geometry><topologysets><set name='whole' type='") +
+           type + "' closure='open'><item patch='1'>1</item></set>"
+                  "</topologysets></geometry>";
+  };
+
+  auto&& closureOf = [](const SIMinput& sim)
+  {
+    const TopEntity& items = sim.getEntity("whole");
+    REQUIRE(items.size() == 1);
+    return std::make_pair(items.begin()->idim,items.begin()->closure);
+  };
+
+  SIM1D one(1);
+  REQUIRE(one.loadXML(model("edge").c_str()));
+  CHECK(closureOf(one) == std::make_pair<short int,short int>(1,ASM::CLOSED));
+
+  SIM2D two(1);
+  REQUIRE(two.loadXML(model("face").c_str()));
+  CHECK(closureOf(two) == std::make_pair<short int,short int>(2,ASM::CLOSED));
+
+  SIM3D three(1);
+  REQUIRE(three.loadXML(model("volume").c_str()));
+  CHECK(closureOf(three) == std::make_pair<short int,short int>(3,ASM::CLOSED));
+
+  // The items which do have ends keep them, the whole of a boundary given
+  // up being written as the negative dimension it has always been
+  SIM2D edge(1);
+  REQUIRE(edge.loadXML(model("edge").c_str()));
+  CHECK(closureOf(edge) == std::make_pair<short int,short int>(-1,ASM::OPEN));
+  SIM3D face(1);
+  REQUIRE(face.loadXML(model("face").c_str()));
+  CHECK(closureOf(face) ==
+        std::make_pair<short int,short int>(-2,ASM::wholeBoundary(2)));
+}
+
+
+TEST_CASE("TestSIM3D.ClosureOfAFace")
+{
+  // A face is named a parameter direction at a time, in the order of its
+  // own two, and one word covers both. A word which is not a closure at
+  // all is refused rather than taken for part of what was meant.
+  auto model = [](const char* closure)
+  {
+    return std::string("<geometry><topologysets>"
+                       "<set name='side' type='face' closure='") + closure +
+           "'><item patch='1'>1</item></set></topologysets></geometry>";
+  };
+
+  for (const char* closure : {"open", "closed end", "start end", "open open"})
+  {
+    INFO("closure " << closure);
+    SIM3D sim(1);
+    CHECK(sim.loadXML(model(closure).c_str()));
+  }
+
+  for (const char* closure : {"sideways", "start sideways"})
+  {
+    INFO("closure " << closure);
+    SIM3D sim(1);
+    CHECK_FALSE(sim.loadXML(model(closure).c_str()));
+  }
+
+  // A word more than the face has directions is ignored, the ones it does
+  // have being named first
+  auto&& closureOf = [&model](const char* closure)
+  {
+    SIM3D sim(1);
+    REQUIRE(sim.loadXML(model(closure).c_str()));
+    const TopEntity& items = sim.getEntity("side");
+    REQUIRE(items.size() == 1);
+    return items.begin()->closure;
+  };
+
+  CHECK(closureOf("open end start") == closureOf("open end"));
+}
+
+
+TEST_CASE("TestSIM.ClosureFromAnInputFile")
+{
+  // What an input file asks for has to reach the patch: a closure is read
+  // from the topology set, carried on the property, and taken off the item
+  // when the condition is resolved. Each direction of this model has five
+  // nodes, so an edge of it has five and a face twenty-five, and what each
+  // closure leaves is counted.
+  struct Case
+  {
+    int dim;             //!< Number of parameter directions of the model
+    const char* type;    //!< Which kind of item the condition is on
+    const char* closure; //!< What it gives up, or none at all
+    size_t fixed;        //!< How many nodes are left constrained
+  };
+  const Case param = GENERATE(
+    Case{2, "edge", nullptr,      5},
+    Case{2, "edge", "start",      4},
+    Case{2, "edge", "end",        4},
+    Case{2, "edge", "open",       3},
+    Case{3, "edge", "start",      4},
+    Case{3, "edge", "open",       3},
+    Case{3, "face", nullptr,     25},
+    Case{3, "face", "open",       9},
+    Case{3, "face", "closed end", 20},
+    Case{3, "face", "start end",  16},
+    Case{3, "face", "end",        16}
+  );
+
+  SECTION(std::to_string(param.dim) + "D " + param.type + " " +
+          (param.closure ? param.closure : "closed"))
+  {
+    const std::string file = "/tmp/ifem_closure_test.xinp";
+    {
+      std::ofstream os(file);
+      os <<"<simulation><geometry>"
+         <<"<refine patch='1' u='3' v='3' w='3'/>"
+         <<"<topologysets><set name='side' type='"<< param.type <<"'";
+      if (param.closure) os <<" closure='"<< param.closure <<"'";
+      os <<"><item patch='1'>1</item></set></topologysets>"
+         <<"</geometry><boundaryconditions>"
+         <<"<dirichlet set='side' comp='1'/>"
+         <<"</boundaryconditions></simulation>"<< std::endl;
+    }
+
+    std::unique_ptr<SIMbase> sim;
+    if (param.dim == 2)
+      sim = std::make_unique<SIM2D>(1);
+    else
+      sim = std::make_unique<SIM3D>(1);
+
+    REQUIRE(sim->read(file.c_str()));
+    REQUIRE(sim->preprocess());
+
+    size_t fixed = 0;
+    for (int n = 1; n <= sim->getSAM()->getNoNodes(); n++)
+      if (sim->getSAM()->getEquation(n,1) == 0)
+        ++fixed;
+
+    CHECK(fixed == param.fixed);
+  }
+}
+
+
+TEST_CASE("TestSIM.ItemNamedAgainWithTheOlderSpelling")
+{
+  // A negative dimension is the older way of saying an item gives up the
+  // whole of its boundary, and carries no closure of its own. Naming the
+  // item again has to reach that too, in either order.
+  auto&& fixedNodes = [](const char* first, const char* second)
+  {
+    const std::string file = "/tmp/ifem_closure_dim.xinp";
+    {
+      std::ofstream os(file);
+      os <<"<simulation><geometry>"
+         <<"<refine patch='1' u='3' v='3'/><topologysets>"
+         <<"<set name='side' "<< first <<"><item patch='1'>1</item></set>"
+         <<"<set name='side' "<< second <<"><item patch='1'>1</item></set>"
+         <<"</topologysets></geometry><boundaryconditions>"
+         <<"<dirichlet set='side' comp='1'/>"
+         <<"</boundaryconditions></simulation>"<< std::endl;
+    }
+
+    SIM2D sim(1);
+    REQUIRE(sim.read(file.c_str()));
+    REQUIRE(sim.preprocess());
+
+    size_t fixed = 0;
+    for (int n = 1; n <= sim.getSAM()->getNoNodes(); n++)
+      if (sim.getSAM()->getEquation(n,1) == 0)
+        ++fixed;
+    return fixed;
+  };
+
+  const char* whole = "type='edge'";
+  const char* older = "dimension='-1'";
+
+  // Whichever of the two comes last is what the edge is
+  CHECK(fixedNodes(older,whole) == 5);
+  CHECK(fixedNodes(whole,older) == 3);
+
+  // And a closure which names an end of it reaches past the older one too
+  CHECK(fixedNodes(older,"type='edge' closure='start'") == 4);
+}
+
+
+TEST_CASE("TestSIM.ClosureOfAnItemNamedAgain")
+{
+  // A set which names an item it already holds says what that item is now,
+  // closure and all. The items are ordered without their closure, so the
+  // one already there has to make way for it.
+  auto&& fixedNodes = [](const char* closure)
+  {
+    const std::string file = "/tmp/ifem_closure_again.xinp";
+    {
+      std::ofstream os(file);
+      os <<"<simulation><geometry sets='true'>"
+         <<"<refine patch='1' u='3' v='3'/>"
+         <<"<topologysets><set name='Edge1' type='edge'";
+      if (closure) os <<" closure='"<< closure <<"'";
+      os <<"><item patch='1'>1</item></set></topologysets>"
+         <<"</geometry><boundaryconditions>"
+         <<"<dirichlet set='Edge1' comp='1'/>"
+         <<"</boundaryconditions></simulation>"<< std::endl;
+    }
+
+    SIM2D sim(1);
+    REQUIRE(sim.read(file.c_str()));
+    REQUIRE(sim.preprocess());
+
+    size_t fixed = 0;
+    for (int n = 1; n <= sim.getSAM()->getNoNodes(); n++)
+      if (sim.getSAM()->getEquation(n,1) == 0)
+        ++fixed;
+    return fixed;
+  };
+
+  // The generated set holds the whole edge; naming it again with a closure
+  // gives up the end it names, which the generated one must not keep
+  CHECK(fixedNodes(nullptr) == 5);
+  CHECK(fixedNodes("start") == 4);
+  CHECK(fixedNodes("open") == 3);
 }
 
 

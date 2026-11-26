@@ -252,30 +252,31 @@ public:
 
   //! \brief Constrains all DOFs on a given boundary face.
   //! \param[in] dir Parameter direction defining the face to constrain
-  //! \param[in] open If \e true, exclude all points along the face boundary
+  //! \param[in] closure Which of its boundary the face leaves out
   //! \param[in] dof Which DOFs to constrain at each node on the face
   //! \param[in] code Inhomogeneous dirichlet condition code
   //! \param[in] basis Which basis to constrain face for
-  virtual void constrainFace(int dir, bool open, int dof,
+  virtual void constrainFace(int dir, ASM::Closure closure, int dof,
                              int code = 0, char basis = 1);
   //! \brief Constrains all DOFs in local directions on a given boundary face.
   //! \param[in] dir Parameter direction defining the face to constrain
-  //! \param[in] open If \e true, exclude all points along the face boundary
+  //! \param[in] closure Which of its boundary the face leaves out
   //! \param[in] dof Which local DOFs to constrain at each node on the face
   //! \param[in] code Inhomogeneous dirichlet condition code
   //! \param[in] project If \e true, the local axis directions are projected
   //! \param[in] T1 Desired global direction of first local tangent direction
   //! \return Number of additional nodes added due to local axis constraints
-  virtual size_t constrainFaceLocal(int dir, bool open, int dof, int code = 0,
-                                    bool project = false, char T1 = '\0');
+  virtual size_t constrainFaceLocal(int dir, ASM::Closure closure, int dof,
+                                    int code = 0, bool project = false,
+                                    char T1 = '\0');
 
   //! \brief Constrains all DOFs on a given boundary edge.
   //! \param[in] lEdge Local index [1,12] of the edge to constrain
-  //! \param[in] open If \e true, exclude the end points of the edge
+  //! \param[in] closure Which end points the condition leaves out
   //! \param[in] dof Which DOFs to constrain at each node along the edge
   //! \param[in] code Inhomogeneous dirichlet condition code
   //! \param[in] basis Which basis to constrain edge for
-  virtual void constrainEdge(int lEdge, bool open, int dof,
+  virtual void constrainEdge(int lEdge, ASM::Closure closure, int dof,
                              int code = 0, char basis = 1);
 
   //! \brief Constrains all DOFs along a line on a given boundary face.
@@ -502,16 +503,19 @@ protected:
     int                 dof;       //!< Local DOF to constrain along the boundary
     int                 code;      //!< Inhomogeneous Dirichlet condition code
     int                 corners[4];//!< Index of the four corners of this face
-    IntVec              sides[4];  //!< Functions on the four sides of the face
-    bool                open;      //!< Whether the face gives up its boundary
+    IntVec              ends[2][2];//!< Functions on the two ends of each of
+                                   //!< the two parameter directions of the face
+    ASM::Closure        closure;   //!< Which of its boundary the face gives up
 
     //! \brief The constructor detects the face corners and its sides.
     DirichletFace(LR::LRSplineVolume* sv, int dir,
                   int d = 0, int c = 0, int offset = 1);
     //! \brief Returns \e true if basis function \a b is at a corner point.
     bool isCorner(int b) const;
-    //! \brief Returns \e true if basis function \a b is on a side of the face.
-    bool isOnBoundary(int b) const;
+    //! \brief Returns \e true if \a b is on a side the closure gives up.
+    //! \param[in] b Index of the basis function to check
+    //! \param[in] closure Which of its boundary the face leaves out
+    bool isOmitted(int b, ASM::Closure closure) const;
   };
 
   //! \brief Projects the secondary solution field onto the primary basis.

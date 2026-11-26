@@ -38,6 +38,41 @@ namespace ASM //! Assembly scope
     SQRT = 2
   };
 
+  //! \brief Enum defining which boundary items are excluded from topology sets.
+  enum Closure : unsigned char {
+    CLOSED     = 0, //!< Neither of the two ends are excluded
+    OPEN_START = 1, //!< The first end point/edge is excluded
+    OPEN_END   = 2, //!< The last end point/edge is excluded
+    OPEN       = 3  //!< Both ends are excluded
+  };
+
+  //! \brief Returns the closure which gives up the whole of a boundary.
+  //! \param[in] ndirs Number of parameter directions the item has
+  constexpr Closure wholeBoundary(int ndirs)
+  {
+    return static_cast<Closure>((1 << 2*ndirs) - 1);
+  }
+
+  //! \brief Returns the closure of one parameter direction of an item.
+  //! \param[in] closure The closure of the whole item
+  //! \param[in] dir 1-based parameter direction of the item
+  constexpr Closure inDirection(Closure closure, int dir)
+  {
+    return static_cast<Closure>((closure >> 2*(dir-1)) & OPEN);
+  }
+
+  //! \brief Returns a closure with one parameter direction turned around.
+  //! \param[in] closure The closure of the whole item
+  //! \param[in] dir 1-based parameter direction of the item
+  constexpr Closure reverseDirection(Closure closure, int dir)
+  {
+    const int shift = 2*(dir-1);
+    const int ends = (closure >> shift) & OPEN;
+    const int turned = ((ends & OPEN_START) << 1) | ((ends & OPEN_END) >> 1);
+    return static_cast<Closure>((closure & ~(OPEN << shift)) |
+                                (turned << shift));
+  }
+
   //! \brief Enum defining available basis function cache policies.
   enum CachePolicy {
     NO_CACHE,   //!< Cache is disabled - calculate on the fly

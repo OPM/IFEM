@@ -10,6 +10,7 @@
 //!
 //==============================================================================
 
+#include "LR/ASMu2DC1.h"
 #include "ASMuSquare.h"
 #include "ASMuTrap.h"
 #include "ASMs2D.h"
@@ -44,6 +45,12 @@ TEST_CASE("TestASMu2D.Connect")
 TEST_CASE("TestASMu2D.ConstrainEdge")
 {
   ASM2DTests<ASMuSquare>::ConstrainEdge();
+}
+
+
+TEST_CASE("TestASMu2D.ConstrainEdgeHalfOpen")
+{
+  ASM2DTests<ASMuSquare>::ConstrainEdgeHalfOpen();
 }
 
 
@@ -366,4 +373,38 @@ TEST_CASE("TestASMu2D.Write")
 TEST_CASE("TestASMu2D.QuadratureChange")
 {
   checkQuadratureChange<ASMuSquare>(2);
+}
+
+
+TEST_CASE("TestASMu2DC1.ConstrainEdgeClamped")
+{
+  // A clamped edge fixes the layer of functions just inside it as well as
+  // the edge itself. An end point the condition gives up is given up in
+  // both layers: what a closure names is the end of the condition, and the
+  // condition reaches inside the edge.
+  auto&& fixedDofs = [](ASM::Closure closure)
+  {
+    ASMbase::resetNumbering();
+    ASMu2DC1 pch(2,1);
+    std::stringstream geo(ASMuSquare::squareGeometry());
+    REQUIRE(pch.read(geo));
+    REQUIRE(pch.raiseOrder(1,1));
+    REQUIRE(pch.uniformRefine(0,2));
+    REQUIRE(pch.uniformRefine(1,2));
+    REQUIRE(pch.generateFEMTopology());
+    pch.constrainEdge(-1,closure,1001,0,1);
+
+    size_t fixed = 0;
+    for (size_t i = 1; i <= pch.getNoNodes(); i++)
+      if (pch.isFixed(pch.getNodeID(i),1))
+        ++fixed;
+    return fixed;
+  };
+
+  // The whole of both layers, and then one of each per end given up
+  const size_t whole = fixedDofs(ASM::CLOSED);
+  REQUIRE(whole > 4);
+  CHECK(fixedDofs(ASM::OPEN_START) == whole-2);
+  CHECK(fixedDofs(ASM::OPEN_END) == whole-2);
+  CHECK(fixedDofs(ASM::OPEN) == whole-4);
 }

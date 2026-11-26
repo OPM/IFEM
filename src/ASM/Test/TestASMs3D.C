@@ -17,6 +17,7 @@
 #include "ASMTrap3.h"
 #include "IntegrationPointCounter.h"
 
+#include <GoTools/geometry/SplineSurface.h>
 #include <array>
 #include <functional>
 
@@ -279,6 +280,45 @@ TEST_CASE("TestASMs3D.ConnectUneven")
 }
 
 
+TEST_CASE("TestASMs3D.ConstrainEdge")
+{
+  ASM3DTests<ASMCube>::ConstrainEdge();
+}
+
+
+TEST_CASE("TestASMs3D.ConstrainEdgeLeftHanded")
+{
+  // The same cube, modelled the other way round. The patch walks its w
+  // backwards to correct for that, and an end point a condition gives up
+  // is still the one the model names
+  ASM3DTests<ASMCubeLH>::ConstrainEdge();
+}
+
+
+TEST_CASE("TestASMs3D.ConstrainFaceHalfOpen")
+{
+  ASM3DTests<ASMCube>::ConstrainFaceHalfOpen();
+}
+
+
+TEST_CASE("TestASMs3D.ConstrainFaceHalfOpenLeftHanded")
+{
+  ASM3DTests<ASMCubeLH>::ConstrainFaceHalfOpen();
+}
+
+
+TEST_CASE("TestASMs3D.ConstrainFaceLocalHalfOpen")
+{
+  ASM3DTests<ASMCube>::ConstrainFaceLocalHalfOpen();
+}
+
+
+TEST_CASE("TestASMs3D.ConstrainFaceLocalHalfOpenLeftHanded")
+{
+  ASM3DTests<ASMCubeLH>::ConstrainFaceLocalHalfOpen();
+}
+
+
 TEST_CASE("TestASMs3D.ConstrainFace")
 {
   ASM3DTests<ASMCube>::ConstrainFace();
@@ -365,19 +405,19 @@ TEST_CASE("TestASMs3D.ConstrainFaceLocal")
   REQUIRE(pch.uniformRefine(2,2));
   REQUIRE(pch.generateFEMTopology());
   const size_t nnod = pch.getNoNodes();
-  REQUIRE(pch.constrainFaceLocal(-3,false,1,2,true) == 16);
+  REQUIRE(pch.constrainFaceLocal(-3,ASM::CLOSED,1,2,true) == 16);
 
   LinearXFunc f(1.0);
   REQUIRE(pch.updateDirichlet({{2,&f}},std::map<int,VecFunc*>(),0.0,nullptr,false));
-  size_t prescribed = 0;
+  IntVec prescribed;
   for (size_t n = nnod+1; n <= pch.getNoNodes(); n++)
     if (const MPC* mpc = pch.findMPC(pch.getNodeID(n),1); mpc && mpc->getNoMaster() == 0)
     {
       INFO("node " << n << " at " << pch.getCoord(n));
       CHECK_THAT(mpc->getSlave().coeff, WithinAbs(pch.getCoord(n).x, 1e-12));
-      ++prescribed;
+      prescribed.push_back(n);
     }
-  CHECK(prescribed == 16);
+  CHECK(prescribed.size() == 16);
 }
 
 
