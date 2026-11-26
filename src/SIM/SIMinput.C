@@ -374,11 +374,12 @@ bool SIMinput::parseGeometryTag (const tinyxml2::XMLElement* elem)
 
   else if (!strcasecmp(elem->Value(),"topologysets"))
   {
-    std::string name, type;
+    std::string name;
     const tinyxml2::XMLElement* set = elem->FirstChildElement("set");
     for (; set; set = set->NextSiblingElement("set"))
       if (utl::getAttribute(set,"name",name))
       {
+        std::string type;
         int idim = 3;
         utl::getAttribute(set,"type",type,true);
         bool nodes0 = type == "nodes0";
@@ -398,8 +399,40 @@ bool SIMinput::parseGeometryTag (const tinyxml2::XMLElement* elem)
           idim = 6;
         else
           utl::getAttribute(set,"dimension",idim);
-        if (idim > 0 && idim < 4 && utl::getAttribute(set,"closure",type,true))
-          if (type == "open") idim = -idim; // i.e., excluding its boundary
+        short int closure = ASM::CLOSED;
+        if (idim > 0 && idim < static_cast<int>(this->getNoParamDim()) &&
+            utl::getAttribute(set,"closure",type,true))
+        {
+          std::istringstream words(type);
+          std::vector<short int> sides;
+          for (std::string word; words >> word;)
+            if (word == "closed")
+              sides.push_back(ASM::CLOSED);
+            else if (word == "open")
+              sides.push_back(ASM::OPEN);
+            else if (word == "start")
+              sides.push_back(ASM::OPEN_START);
+            else if (word == "end")
+              sides.push_back(ASM::OPEN_END);
+            else
+            {
+              std::cerr <<" *** SIMinput::parse: Invalid closure \""<< word <<"\".\n"
+                        <<"     Should be one of \"closed\", \"open\", \"start\", \"end\"."
+                        << std::endl;
+              return false;
+            }
+
+          if (sides.size() == 1)
+            sides.resize(idim,sides.front()); // one word covers them all
+          else
+            sides.resize(idim,ASM::CLOSED);   // the rest closed, extra ignored
+
+          for (int d = 0; d < idim; d++)
+            closure |= sides[d] << 2*d;
+
+          if (closure == ASM::wholeBoundary(idim))
+            idim = -idim; // as it has always been written, for the whole item
+        }
 
         TopEntity& top = myEntitys[name];
         const tinyxml2::XMLElement* item = set->FirstChildElement("item");
@@ -451,7 +484,11 @@ bool SIMinput::parseGeometryTag (const tinyxml2::XMLElement* elem)
                 IntVec items;
                 utl::parseIntegers(items,child->Value());
                 for (int item : items)
-                  top.emplace(pid,item,idim);
+                {
+                  const TopItem it(pid,item,idim,closure);
+                  top.erase(it);
+                  top.insert(it);
+                }
               }
             }
         }
@@ -1578,7 +1615,8 @@ bool SIMinput::createPropertySet (const std::string& setName, int pc)
 
   // Create the actual property objects that are used during simulation
   for (const TopItem& top : tit->second)
-    myProps.emplace_back(Property::UNDEFINED,pc,top.patch,top.idim,top.item);
+    myProps.emplace_back(Property::UNDEFINED,pc,top.patch,
+                         top.idim,top.item,0,top.closure);
 
   return true;
 }

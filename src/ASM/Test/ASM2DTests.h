@@ -88,7 +88,7 @@ public:
       REQUIRE(pch.uniformRefine(1, 2));
       REQUIRE(pch.generateFEMTopology());
 
-      pch.constrainEdge(param.edgeIdx, false, 1, 1, 1);
+      pch.constrainEdge(param.edgeIdx, ASM::CLOSED, 1, 1, 1);
 
       std::vector<int> glbNodes;
       pch.getBoundaryNodes(param.edge, glbNodes, 1);
@@ -116,7 +116,7 @@ public:
       REQUIRE(pch.uniformRefine(0, 2));
       REQUIRE(pch.uniformRefine(1, 2));
       REQUIRE(pch.generateFEMTopology());
-      pch.constrainEdge(param.edgeIdx, true, 1, 1, 1);
+      pch.constrainEdge(param.edgeIdx, ASM::OPEN, 1, 1, 1);
 
       std::vector<int> glbNodes;
       pch.getBoundaryNodes(param.edge, glbNodes, 1);
@@ -130,6 +130,120 @@ public:
 
       for (int node : glbNodes)
         REQUIRE(pch.findMPC(node,1) != nullptr);
+    }
+  }
+
+  static void ConstrainEdgeHalfOpen()
+  {
+    const EdgeTest param = GENERATE(
+      EdgeTest{1, -1, {{-1, -1}}, {{-1 , 1}}},
+      EdgeTest{2,  1, {{ 1, -1}}, {{ 1 , 1}}},
+      EdgeTest{3, -2, {{-1, -1}}, {{ 1, -1}}},
+      EdgeTest{4,  2, {{-1,  1}}, {{ 1,  1}}}
+    );
+    const ASM::Closure closure = GENERATE(ASM::OPEN_START, ASM::OPEN_END);
+
+    MPCLess::compareSlaveDofOnly = true;
+
+    SECTION("Edge" + std::to_string(param.edge) +
+            (closure == ASM::OPEN_START ? " start" : " end"))
+    {
+      ASMbase::resetNumbering();
+      Patch pch;
+      REQUIRE(pch.uniformRefine(0, 2));
+      REQUIRE(pch.uniformRefine(1, 2));
+      REQUIRE(pch.generateFEMTopology());
+      pch.constrainEdge(param.edgeIdx, closure, 1, 1, 1);
+
+      std::vector<int> glbNodes;
+      pch.getBoundaryNodes(param.edge, glbNodes, 1);
+
+      // The end the closure names is left out and the other one is not,
+      // which is the whole point of naming one rather than both
+      const auto& out = closure == ASM::OPEN_START ? param.c1 : param.c2;
+      const auto& kept = closure == ASM::OPEN_START ? param.c2 : param.c1;
+      int crn = pch.getCorner(out[0], out[1], 1);
+      REQUIRE(pch.findMPC(crn,1) == nullptr);
+      glbNodes.erase(std::find(glbNodes.begin(), glbNodes.end(), crn));
+      REQUIRE(pch.findMPC(pch.getCorner(kept[0], kept[1], 1),1) != nullptr);
+
+      for (int node : glbNodes)
+        REQUIRE(pch.findMPC(node,1) != nullptr);
+    }
+  }
+
+  //! \brief Checks a half-open edge of a patch the handedness check swapped.
+  //! \details Only the two end points are looked at, and through the
+  //! corners rather than the boundary node list: a corner is named in the
+  //! directions of the model, which is what a closure is written in, while
+  //! the list comes in the directions of the patch.
+  static void ConstrainEdgeHalfOpenSwapped()
+  {
+    const EdgeTest param = GENERATE(
+      EdgeTest{1, -1, {{-1, -1}}, {{-1 , 1}}},
+      EdgeTest{2,  1, {{ 1, -1}}, {{ 1 , 1}}},
+      EdgeTest{3, -2, {{-1, -1}}, {{ 1, -1}}},
+      EdgeTest{4,  2, {{-1,  1}}, {{ 1,  1}}}
+    );
+    const ASM::Closure closure = GENERATE(ASM::OPEN_START, ASM::OPEN_END);
+
+    MPCLess::compareSlaveDofOnly = true;
+
+    SECTION("Edge" + std::to_string(param.edge) +
+            (closure == ASM::OPEN_START ? " start" : " end"))
+    {
+      ASMbase::resetNumbering();
+      Patch pch;
+      REQUIRE(pch.uniformRefine(0, 2));
+      REQUIRE(pch.uniformRefine(1, 2));
+      REQUIRE(pch.generateFEMTopology());
+      REQUIRE(pch.isSwapped());
+      pch.constrainEdge(param.edgeIdx, closure, 1, 1, 1);
+
+      const auto& out = closure == ASM::OPEN_START ? param.c1 : param.c2;
+      const auto& kept = closure == ASM::OPEN_START ? param.c2 : param.c1;
+      REQUIRE(pch.findMPC(pch.getCorner(out[0],out[1],1),1) == nullptr);
+      REQUIRE(pch.findMPC(pch.getCorner(kept[0],kept[1],1),1) != nullptr);
+    }
+  }
+
+  //! \brief Checks a half-open edge whose condition is in local axes.
+  //! \details An extra node is made for every point of the edge the
+  //! condition keeps, so the points it gives up are the ones with none.
+  static void ConstrainEdgeLocalHalfOpen()
+  {
+    const ASM::Closure closure = GENERATE(ASM::OPEN_START, ASM::OPEN_END);
+
+    SECTION(closure == ASM::OPEN_START ? "start" : "end")
+    {
+      ASMbase::resetNumbering();
+      Patch pch;
+      REQUIRE(pch.uniformRefine(0, 2));
+      REQUIRE(pch.uniformRefine(1, 2));
+      REQUIRE(pch.generateFEMTopology());
+
+      // The left edge, which runs along the second parameter direction
+      const size_t nnod = pch.getNoNodes();
+      const size_t added = pch.constrainEdgeLocal(-1,closure,1,2,true);
+      REQUIRE(added > 1);
+      REQUIRE(pch.getNoNodes() == nnod + added);
+
+      // Where the edge starts and ends, in the model's own direction
+      const Vec3 start = pch.getCoord(pch.getCorner(-1,-1,1));
+      const Vec3 end = pch.getCoord(pch.getCorner(-1,1,1));
+      const Vec3& given = closure == ASM::OPEN_START ? start : end;
+      const Vec3& kept = closure == ASM::OPEN_START ? end : start;
+
+      size_t atKept = 0;
+      for (size_t n = nnod+1; n <= pch.getNoNodes(); n++)
+      {
+        const Vec3 X = pch.getCoord(n);
+        INFO("node " << n << " at " << X);
+        CHECK((X-given).length() > 1.0e-8);
+        if ((X-kept).length() < 1.0e-8)
+          ++atKept;
+      }
+      CHECK(atKept == 1);
     }
   }
 

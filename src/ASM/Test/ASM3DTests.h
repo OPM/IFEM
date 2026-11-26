@@ -19,6 +19,7 @@
 
 #include "Catch2Support.h"
 
+#include <array>
 #include <sstream>
 
 
@@ -151,13 +152,202 @@ public:
       REQUIRE(pch.uniformRefine(2, 2));
       REQUIRE(pch.generateFEMTopology());
 
-      pch.constrainFace(param.dir, false, 1, 1, 1);
+      pch.constrainFace(param.dir, ASM::CLOSED, 1, 1, 1);
 
       std::vector<int> glbNodes;
       pch.getBoundaryNodes(param.face, glbNodes, 1, 1, false, false);
 
       for (int node : glbNodes)
         REQUIRE(pch.findMPC(node,1) != nullptr);
+    }
+  }
+
+  static void ConstrainFaceHalfOpen()
+  {
+    struct FaceTest
+    {
+      int face;  //!< Local face index
+      int dir;   //!< Signed normal parameter direction of it
+      int d1;    //!< Coordinate its first parameter direction runs along
+      int d2;    //!< Coordinate its second one runs along
+    };
+    const FaceTest param = GENERATE(
+      FaceTest{1, -1, 1, 2},
+      FaceTest{2,  1, 1, 2},
+      FaceTest{3, -2, 0, 2},
+      FaceTest{4,  2, 0, 2},
+      FaceTest{5, -3, 0, 1},
+      FaceTest{6,  3, 0, 1}
+    );
+    // One direction at a time, which is what the two of them are named by
+    const int dir = GENERATE(1,2);
+    const ASM::Closure end = GENERATE(ASM::OPEN_START, ASM::OPEN_END);
+    const ASM::Closure closure =
+        static_cast<ASM::Closure>(end << 2*(dir-1));
+
+    MPCLess::compareSlaveDofOnly = true;
+
+    SECTION("Face" + std::to_string(param.face) + " direction " +
+            std::to_string(dir) +
+            (end == ASM::OPEN_START ? " start" : " end"))
+    {
+      ASMbase::resetNumbering();
+      Patch pch;
+      REQUIRE(pch.uniformRefine(0, 2));
+      REQUIRE(pch.uniformRefine(1, 2));
+      REQUIRE(pch.uniformRefine(2, 2));
+      REQUIRE(pch.generateFEMTopology());
+
+      pch.constrainFace(param.dir, closure, 1, 1, 1);
+
+      // Where each of the face's two directions starts and ends, taken
+      // from the corners so that it is the model's own direction rather
+      // than the one the patch happens to walk
+      auto&& corner = [&pch,&param](int a, int b)
+      {
+        std::array<int,3> IJK = {0,0,0};
+        IJK[abs(param.dir)-1] = param.dir > 0 ? 1 : -1;
+        IJK[param.d1] = a;
+        IJK[param.d2] = b;
+        const int node = pch.getCorner(IJK[0],IJK[1],IJK[2],1);
+        return pch.getCoord(pch.getNodeIndex(node));
+      };
+      const Vec3 start = corner(-1,-1);
+      const Vec3 alongD1 = corner(1,-1);
+      const Vec3 alongD2 = corner(-1,1);
+
+      std::vector<int> glbNodes;
+      pch.getBoundaryNodes(param.face, glbNodes, 1, 1, false, false);
+      REQUIRE(glbNodes.size() == 16);
+
+      size_t given = 0;
+      for (int node : glbNodes)
+      {
+        const Vec3 X = pch.getCoord(pch.getNodeIndex(node));
+        const int d = dir == 1 ? param.d1 : param.d2;
+        const Vec3& at = end == ASM::OPEN_START ? start :
+                         dir == 1 ? alongD1 : alongD2;
+        const bool out = fabs(X[d] - at[d]) < 1.0e-8;
+        INFO("node " << node << " at " << X);
+        if (out)
+        {
+          REQUIRE(pch.findMPC(node,1) == nullptr);
+          ++given;
+        }
+        else
+          REQUIRE(pch.findMPC(node,1) != nullptr);
+      }
+
+      // One side of a four by four face is four of its nodes
+      REQUIRE(given == 4);
+    }
+  }
+
+  //! \brief Checks a half-open face whose condition is in local axes.
+  //! \details An extra node is made for every point of the face the
+  //! condition keeps, so the side it gives up is the one with none.
+  static void ConstrainFaceLocalHalfOpen()
+  {
+    const ASM::Closure end = GENERATE(ASM::OPEN_START, ASM::OPEN_END);
+    // The second direction of the left face is the third of the model,
+    // which is the one a left-hand system has turned around
+    const ASM::Closure closure = static_cast<ASM::Closure>(end << 2);
+
+    SECTION(end == ASM::OPEN_START ? "start" : "end")
+    {
+      ASMbase::resetNumbering();
+      Patch pch;
+      REQUIRE(pch.uniformRefine(0, 2));
+      REQUIRE(pch.uniformRefine(1, 2));
+      REQUIRE(pch.uniformRefine(2, 2));
+      REQUIRE(pch.generateFEMTopology());
+
+      const size_t nnod = pch.getNoNodes();
+      REQUIRE(pch.constrainFaceLocal(-1,closure,1,2,true) == 12);
+
+      // Where the third parameter direction of the model starts and ends
+      const double start = pch.getCoord(pch.getCorner(-1,-1,-1,1)).z;
+      const double end2 = pch.getCoord(pch.getCorner(-1,-1,1,1)).z;
+      const double given = end == ASM::OPEN_START ? start : end2;
+
+      for (size_t n = nnod+1; n <= pch.getNoNodes(); n++)
+      {
+        const Vec3 X = pch.getCoord(n);
+        INFO("node " << n << " at " << X);
+        CHECK(fabs(X.z - given) > 1.0e-8);
+      }
+    }
+  }
+
+  static void ConstrainEdge()
+  {
+    struct EdgeTest
+    {
+      int edge;
+      std::array<int,3> start;
+      std::array<int,3> end;
+    };
+    // The ends of each edge in its own parameter direction: the first four
+    // run along I, the next four along J and the last four along K
+    const EdgeTest param = GENERATE(
+      EdgeTest{ 1, {{-1,-1,-1}}, {{ 1,-1,-1}}},
+      EdgeTest{ 2, {{-1, 1,-1}}, {{ 1, 1,-1}}},
+      EdgeTest{ 3, {{-1,-1, 1}}, {{ 1,-1, 1}}},
+      EdgeTest{ 4, {{-1, 1, 1}}, {{ 1, 1, 1}}},
+      EdgeTest{ 5, {{-1,-1,-1}}, {{-1, 1,-1}}},
+      EdgeTest{ 6, {{ 1,-1,-1}}, {{ 1, 1,-1}}},
+      EdgeTest{ 7, {{-1,-1, 1}}, {{-1, 1, 1}}},
+      EdgeTest{ 8, {{ 1,-1, 1}}, {{ 1, 1, 1}}},
+      EdgeTest{ 9, {{-1,-1,-1}}, {{-1,-1, 1}}},
+      EdgeTest{10, {{ 1,-1,-1}}, {{ 1,-1, 1}}},
+      EdgeTest{11, {{-1, 1,-1}}, {{-1, 1, 1}}},
+      EdgeTest{12, {{ 1, 1,-1}}, {{ 1, 1, 1}}}
+    );
+    const ASM::Closure closure = GENERATE(ASM::CLOSED, ASM::OPEN,
+                                          ASM::OPEN_START, ASM::OPEN_END);
+
+    const char* name = closure == ASM::CLOSED ? " closed" :
+                       closure == ASM::OPEN ? " open" :
+                       closure == ASM::OPEN_START ? " start" : " end";
+
+    MPCLess::compareSlaveDofOnly = true;
+
+    SECTION("Edge" + std::to_string(param.edge) + name)
+    {
+      ASMbase::resetNumbering();
+      Patch pch;
+      REQUIRE(pch.uniformRefine(0, 2));
+      REQUIRE(pch.uniformRefine(1, 2));
+      REQUIRE(pch.uniformRefine(2, 2));
+      REQUIRE(pch.generateFEMTopology());
+
+      pch.constrainEdge(param.edge, closure, 1, 1, 1);
+
+      std::vector<int> glbNodes;
+      pch.getBoundary1Nodes(param.edge, glbNodes, 1, 0, false, false);
+      REQUIRE(glbNodes.size() > 2);
+
+      const int first = pch.getCorner(param.start[0], param.start[1],
+                                      param.start[2], 1);
+      const int last = pch.getCorner(param.end[0], param.end[1],
+                                     param.end[2], 1);
+      // The ends of the list are the ends of the edge. Which way round
+      // they come is the patch's business and not the model's: a model in
+      // a left-hand system has its third direction reversed, and the edges
+      // along that direction come back the other way
+      REQUIRE(glbNodes.front() != glbNodes.back());
+      REQUIRE((glbNodes.front() == first || glbNodes.front() == last));
+      REQUIRE((glbNodes.back() == first || glbNodes.back() == last));
+
+      for (int node : glbNodes)
+      {
+        const bool given = (node == first && (closure & ASM::OPEN_START)) ||
+                           (node == last && (closure & ASM::OPEN_END));
+        if (given)
+          REQUIRE(pch.findMPC(node,1) == nullptr);
+        else
+          REQUIRE(pch.findMPC(node,1) != nullptr);
+      }
     }
   }
 

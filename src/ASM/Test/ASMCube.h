@@ -85,11 +85,41 @@ public:
      //  x^2 + y^2 + z^2 + xy^2z,
      //  x^2 + y^2 + z^2 + xyz^2}
 
+  // The same cube modelled in a left-hand system. Its w runs the other
+  // way, which the handedness check reverses the patch's parameter
+  // direction for, so the patch it leaves behind covers the same cube with
+  // swapW set. The directions a model names are this file's.
+  static constexpr const char* cubeLH = "700 1 0 0\n"
+                                        "3 0\n"
+                                        "2 2\n"
+                                        "0 0 1 1\n"
+                                        "2 2\n"
+                                        "0 0 1 1\n"
+                                        "2 2\n"
+                                        "0 0 1 1\n"
+                                        "0 0 1\n"
+                                        "1 0 1\n"
+                                        "0 1 1\n"
+                                        "1 1 1\n"
+                                        "0 0 0\n"
+                                        "1 0 0\n"
+                                        "0 1 0\n"
+                                        "1 1 0\n\n";
+
   explicit ASMCubeBase(unsigned char n_f = 3) : Base(n_f)
   {
     std::stringstream geo(cube);
     this->read(geo);
   }
+
+protected:
+  ASMCubeBase(const char* geometry, unsigned char n_f) : Base(n_f)
+  {
+    std::stringstream geo(geometry);
+    this->read(geo);
+  }
+
+public:
 
   void shiftElemNumbers(int shift)
   {
@@ -118,6 +148,31 @@ public:
 };
 
 using ASMCube = ASMCubeBase<ASMs3D>;
+
+
+//! \brief The tri-unit cube of a left-hand system, with its w swapped back.
+class ASMCubeLH : public ASMCubeBase<ASMs3D>
+{
+public:
+  explicit ASMCubeLH(unsigned char n_f = 3)
+    : ASMCubeBase<ASMs3D>(cubeLH,n_f)
+  {
+  }
+
+  //! \brief Corrects the handedness and then generates the topology.
+  //! \details The model generation checks the handedness once the patch
+  //! has been refined and before the topology is made, and the two are
+  //! not interchangeable: a boundary the check asks the volume for is the
+  //! one it had when it was asked.
+  bool generateFEMTopology() override
+  {
+    this->checkRightHandSystem();
+    return ASMs3D::generateFEMTopology();
+  }
+
+  //! \brief Returns whether the handedness check swapped the w direction.
+  bool isSwapped() const { return swapW; }
+};
 
 
 class ASMmxCube : public ASMs3Dmx

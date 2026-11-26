@@ -14,6 +14,7 @@
 #define ASM_SQUARE_H
 
 #include "ASMs2Dmx.h"
+#include "ASMs2DC1.h"
 #include "ASMs2DLag.h"
 
 #include <array>
@@ -53,11 +54,35 @@ public:
     3.0, 3.0,
   }; // {x^2 + y^2 + x^2y, x^2 + y^2 + xy^2}
 
+  // The same square modelled in a left-hand system. Its v runs the other
+  // way, which the handedness check reverses the patch's parameter
+  // direction for, so the patch it leaves behind covers the same square
+  // with swapV set. The directions a model names are this file's.
+  static constexpr const char* squareLH = "200 1 0 0\n"
+                                          "2 0\n"
+                                          "2 2\n"
+                                          "0 0 1 1\n"
+                                          "2 2\n"
+                                          "0 0 1 1\n"
+                                          "0 1\n"
+                                          "1 1\n"
+                                          "0 0\n"
+                                          "1 0\n\n";
+
   explicit ASMSquareBase(unsigned char n_f = 2) : Base(2,n_f)
   {
     std::stringstream geo(square);
     this->read(geo);
   }
+
+protected:
+  ASMSquareBase(const char* geometry, unsigned char n_f) : Base(2,n_f)
+  {
+    std::stringstream geo(geometry);
+    this->read(geo);
+  }
+
+public:
 
   void shiftElemNumbers(int shift)
   {
@@ -67,6 +92,52 @@ public:
 };
 
 using ASMSquare = ASMSquareBase<ASMs2D>;
+
+
+//! \brief The bi-unit square of a left-hand system, with its v swapped back.
+class ASMSquareLH : public ASMSquareBase<ASMs2D>
+{
+public:
+  explicit ASMSquareLH(unsigned char n_f = 2)
+    : ASMSquareBase<ASMs2D>(squareLH,n_f)
+  {
+  }
+
+  //! \brief Corrects the handedness and then generates the topology.
+  //! \details The model generation checks the handedness once the patch
+  //! has been refined and before the topology is made, and the two are
+  //! not interchangeable: a boundary the check asks the volume for is the
+  //! one it had when it was asked.
+  bool generateFEMTopology() override
+  {
+    this->checkRightHandSystem();
+    return ASMs2D::generateFEMTopology();
+  }
+
+  //! \brief Returns whether the handedness check swapped the v direction.
+  bool isSwapped() const { return swapV; }
+};
+
+
+//! \brief The same square as a C1-continuous patch of a left-hand system.
+class ASMSquareC1LH : public ASMSquareBase<ASMs2DC1>
+{
+public:
+  explicit ASMSquareC1LH(unsigned char n_f = 1)
+    : ASMSquareBase<ASMs2DC1>(squareLH,n_f)
+  {
+  }
+
+  //! \brief Corrects the handedness and then generates the topology.
+  bool generateFEMTopology() override
+  {
+    this->checkRightHandSystem();
+    return ASMs2DC1::generateFEMTopology();
+  }
+
+  //! \brief Returns whether the handedness check swapped the v direction.
+  bool isSwapped() const { return swapV; }
+};
 
 
 class ASMmxSquare : public ASMs2Dmx

@@ -140,7 +140,7 @@ TEST_CASE("TestASMu3D.ConstrainFaceScalar")
   REQUIRE(pch.uniformRefine(1,1));
   REQUIRE(pch.uniformRefine(2,1));
   REQUIRE(pch.generateFEMTopology());
-  pch.constrainFace(-1,false,123,2);
+  pch.constrainFace(-1,ASM::CLOSED,123,2);
 
   LinearYFunc f(2.0,1.0);
   const std::map<int,RealFunc*> func{{2,&f}};
@@ -160,18 +160,19 @@ TEST_CASE("TestASMu3D.ConstrainFaceScalar")
 }
 
 
-TEST_CASE("TestASMu3D.ConstrainFaceOpen")
+TEST_CASE("TestASMu3D.ConstrainFaceHalfOpen")
 {
-  // An open face gives up its boundary, which is the four edges of the
-  // volume it runs into and not only the four corners of it.
-  auto&& fixedDofs = [](bool open)
+  // A face gives up the sides its closure names, a side of it being an edge
+  // of the volume it runs into. The two parameter directions of the face
+  // are named in their own order, and each of them has two ends.
+  auto&& fixedDofs = [](ASM::Closure closure)
   {
     ASMbase::resetNumbering();
     ASMuCube pch(1);
     REQUIRE(pch.uniformRefine(1,1));
     REQUIRE(pch.uniformRefine(2,1));
     REQUIRE(pch.generateFEMTopology());
-    pch.constrainFace(-1,open,1,0,1);
+    pch.constrainFace(-1,closure,1,0,1);
 
     size_t fixed = 0;
     for (size_t i = 1; i <= pch.getNoNodes(); i++)
@@ -180,49 +181,69 @@ TEST_CASE("TestASMu3D.ConstrainFaceOpen")
     return fixed;
   };
 
-  // Three functions along each side of the face, so what an open one keeps
-  // is the single function its boundary does not reach
-  CHECK(fixedDofs(false) == 9);
-  CHECK(fixedDofs(true) == 1);
+  // Three functions along each side of the face, so a side costs it three
+  // and the two sides of a direction leave a single row of them
+  constexpr ASM::Closure openSecond = static_cast<ASM::Closure>(ASM::OPEN << 2);
+
+  CHECK(fixedDofs(ASM::CLOSED) == 9);
+  CHECK(fixedDofs(ASM::OPEN_START) == 6);
+  CHECK(fixedDofs(ASM::OPEN_END) == 6);
+  CHECK(fixedDofs(ASM::OPEN) == 3);
+  CHECK(fixedDofs(openSecond) == 3);
+  CHECK(fixedDofs(ASM::wholeBoundary(2)) == 1);
 }
 
 
-TEST_CASE("TestASMu3D.ConstrainFaceOpenKeepsTheNeighbour")
+TEST_CASE("TestASMu3D.ConstrainFaceGivenUpSideKeepsTheNeighbour")
 {
-  // What an open face gives up belongs to whoever else asks for it. The
-  // fitted values of the face are updated for the whole of it, so the
-  // boundary it does not prescribe has to be left out of that too.
+  // A side of a face it gives up belongs to whoever else asks for it. The
+  // fit covers the whole face, so the sides it does not prescribe have to
+  // be left out of the update of the fitted values as well.
   MPCLess::compareSlaveDofOnly = true;
-  ASMbase::resetNumbering();
-  ASMuCube pch(1);
-  REQUIRE(pch.uniformRefine(0,1));
-  REQUIRE(pch.uniformRefine(1,1));
-  REQUIRE(pch.uniformRefine(2,1));
-  REQUIRE(pch.generateFEMTopology());
 
-  pch.constrainFace(-2,false,1,2,1); // the closed face owns its boundary
-  pch.constrainFace(-1,true,1,3,1);  // and the open one gives it up
-
-  LinearXFunc two(0.0,2.0);
-  LinearYFunc five(0.0,5.0);
-  REQUIRE(pch.updateDirichlet({{2,&two},{3,&five}},
-                              std::map<int,VecFunc*>(),0.0,nullptr,false));
-
-  // The edge the two faces share, bar the corners, which are interpolated
-  size_t shared = 0;
-  for (size_t n = 1; n <= pch.getNoNodes(); n++)
+  // The face of constant u runs v and then w, so its first direction
+  // starts on the edge it shares with the face of constant v
+  auto&& sharedEdgeValue = [](ASM::Closure closure)
   {
-    const Vec3 X = pch.getCoord(n);
-    if (fabs(X.x) > 1.0e-12 || fabs(X.y) > 1.0e-12) continue;
-    if (fabs(X.z) < 1.0e-12 || fabs(X.z-1.0) < 1.0e-12) continue;
+    ASMbase::resetNumbering();
+    ASMuCube pch(1);
+    REQUIRE(pch.uniformRefine(0,1));
+    REQUIRE(pch.uniformRefine(1,1));
+    REQUIRE(pch.uniformRefine(2,1));
+    REQUIRE(pch.generateFEMTopology());
 
-    const MPC* mpc = pch.findMPC(pch.getNodeID(n),1);
-    INFO("node " << n << " at " << X);
-    REQUIRE(mpc);
-    CHECK_THAT(mpc->getSlave().coeff, WithinAbs(2.0,1.0e-12));
-    ++shared;
-  }
-  REQUIRE(shared > 0);
+    pch.constrainFace(-2,ASM::CLOSED,1,2,1); // v = 0, which owns its boundary
+    pch.constrainFace(-1,closure,1,3,1);     // u = 0, which may give it up
+
+    LinearXFunc two(0.0,2.0);
+    LinearYFunc five(0.0,5.0);
+    REQUIRE(pch.updateDirichlet({{2,&two},{3,&five}},
+                                std::map<int,VecFunc*>(),0.0,nullptr,false));
+
+    // The edge the two faces share, bar the corners, which are interpolated
+    std::vector<double> values;
+    for (size_t n = 1; n <= pch.getNoNodes(); n++)
+    {
+      const Vec3 X = pch.getCoord(n);
+      if (fabs(X.x) > 1.0e-12 || fabs(X.y) > 1.0e-12) continue;
+      if (fabs(X.z) < 1.0e-12 || fabs(X.z-1.0) < 1.0e-12) continue;
+
+      const MPC* mpc = pch.findMPC(pch.getNodeID(n),1);
+      INFO("node " << n << " at " << X);
+      REQUIRE(mpc);
+      values.push_back(mpc->getSlave().coeff);
+    }
+    REQUIRE(!values.empty());
+    return values;
+  };
+
+  SECTION("Given up")
+    for (double v : sharedEdgeValue(ASM::OPEN_START))
+      CHECK_THAT(v, WithinAbs(2.0,1.0e-12));
+
+  SECTION("Kept")
+    for (double v : sharedEdgeValue(ASM::OPEN_END))
+      CHECK_THAT(v, WithinAbs(5.0,1.0e-12));
 }
 
 

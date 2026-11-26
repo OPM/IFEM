@@ -464,7 +464,8 @@ bool ASMu3D::connectBasis (int face, ASMu3D& neighbor, int nface, int norient,
 
 ASMu3D::DirichletFace::DirichletFace (LR::LRSplineVolume* sv,
                                       int dir, int d, int c, int offset)
-  : lr(sv), edg(LR::NONE), dof(d), code(c), corners{0,0,0,0}, open(false)
+  : lr(sv), edg(LR::NONE), dof(d), code(c), corners{0,0,0,0},
+    closure(ASM::CLOSED)
 {
   // Figure out what face we are at
   switch (dir) {
@@ -538,9 +539,10 @@ ASMu3D::DirichletFace::DirichletFace (LR::LRSplineVolume* sv,
   {
     std::vector<LR::Basisfunction*> onSide;
     lr->getEdgeFunctions(onSide,static_cast<LR::parameterEdge>(edg|side));
-    sides[i].reserve(onSide.size());
+    IntVec& end = ends[i/2][i%2];
+    end.reserve(onSide.size());
     for (LR::Basisfunction* b : onSide)
-      sides[i].push_back(offset + b->getId());
+      end.push_back(offset + b->getId());
     ++i;
   }
 }
@@ -552,11 +554,16 @@ bool ASMu3D::DirichletFace::isCorner (int b) const
 }
 
 
-bool ASMu3D::DirichletFace::isOnBoundary (int b) const
+bool ASMu3D::DirichletFace::isOmitted (int b, ASM::Closure closure) const
 {
-  for (const IntVec& side : sides)
-    if (std::find(side.begin(),side.end(),b) != side.end())
-      return true;
+  for (int d = 0; d < 2; d++)
+  {
+    const ASM::Closure ends2 = ASM::inDirection(closure,d+1);
+    for (int e = 0; e < 2; e++)
+      if ((ends2 & (e == 0 ? ASM::OPEN_START : ASM::OPEN_END)) &&
+          std::find(ends[d][e].begin(),ends[d][e].end(),b) != ends[d][e].end())
+        return true;
+  }
 
   return false;
 }
@@ -569,7 +576,8 @@ bool ASMu3D::DirichletFace::isOnBoundary (int b) const
   non-constant functions).
 */
 
-void ASMu3D::constrainFace (int dir, bool open, int dof, int code, char basis)
+void ASMu3D::constrainFace (int dir, ASM::Closure closure, int dof,
+                            int code, char basis)
 {
   if (basis < 1) basis = 1;
 
@@ -580,18 +588,18 @@ void ASMu3D::constrainFace (int dir, bool open, int dof, int code, char basis)
 
   // Figure out what face we are at
   DirichletFace de(this->getBasis(basis), dir, dof, code, offset);
-  de.open = open;
+  de.closure = closure;
 
   // Get all basis functions on this face
   std::vector<LR::Basisfunction*> faceFunctions;
   de.lr->getEdgeFunctions(faceFunctions,de.edg);
 
-  // Add constraints for the basis functions on the face.
-  // The corners are interpolatory, so they are
+  // Add constraints for the basis functions on the face, bar those on a side
+  // of it the closure gives up. The corners are interpolatory, so they are
   // given a positive code and evaluated directly rather than fitted.
   for (LR::Basisfunction* b : faceFunctions)
-    if (open && de.isOnBoundary(b->getId()+offset))
-      continue; // the boundary of the face, which an open one gives up
+    if (de.isOmitted(b->getId()+offset,closure))
+      continue; // on a side of the face its closure gives up
     else if (!de.isCorner(b->getId()+offset))
       this->prescribe(b->getId()+offset, dof, -code);
     else
@@ -628,8 +636,8 @@ void ASMu3D::constrainFace (int dir, bool open, int dof, int code, char basis)
 }
 
 
-size_t ASMu3D::constrainFaceLocal (int dir, bool open, int dof, int code,
-                                   bool project, char T1)
+size_t ASMu3D::constrainFaceLocal (int dir, ASM::Closure closure, int dof,
+                                   int code, bool project, char T1)
 {
   return 0; // TODO...
 }
@@ -684,9 +692,10 @@ void ASMu3D::getBoundary1Nodes (int lEdge, IntVec& nodes,
 }
 
 
-void ASMu3D::constrainEdge (int lEdge, bool open, int dof, int code, char basis)
+void ASMu3D::constrainEdge (int lEdge, ASM::Closure closure, int dof,
+                            int code, char basis)
 {
-  if (open)
+  if (closure != ASM::CLOSED)
     std::cout <<"  ** ASMu3D::constrainEdge: Open boundary conditions are not"
               <<" supported for LR B-splines. Treated as closed."<< std::endl;
 
@@ -2059,8 +2068,8 @@ bool ASMu3D::updateDirichlet (const std::map<int,RealFunc*>& func,
     // evaluation at the corners would give a physical field there.
     const bool piolaBC = this->isPiolaDirichlet(dfac.code);
     for (size_t j = 0; j < dfac.MLGN.size(); j++)
-      if (dfac.open && dfac.isOnBoundary(dfac.MLGN[j]))
-        continue; // the boundary of an open face belongs to whoever took it
+      if (dfac.isOmitted(dfac.MLGN[j],dfac.closure))
+        continue; // a side of the face it gave up belongs to whoever took it
       else if (piolaBC || !dfac.isCorner(dfac.MLGN[j]))
         for (int dofs = dfac.dof; dofs > 0; dofs /= 10)
         {
