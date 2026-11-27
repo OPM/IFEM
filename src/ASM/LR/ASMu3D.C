@@ -311,6 +311,12 @@ bool ASMu3D::generateFEMTopology ()
   nnod = lrspline->nBasisFunctions();
   nel  = lrspline->nElements();
 
+  // Force build of the element cache for the LR-spline volumes
+  // to avoid a race in multithreaded sections
+  lrspline->getElementContaining(lrspline->getElement(0)->midpoint());
+  if (geomB && geomB != lrspline)
+    geomB->getElementContaining(geomB->getElement(0)->midpoint());
+
   if (!MLGN.empty()) {
     if (MLGN.size() != nnod)
     {
@@ -333,8 +339,6 @@ bool ASMu3D::generateFEMTopology ()
 
   myBezierExtract.resize(nel);
   lrspline->generateIDs();
-  // force cache creation
-  lrspline->getElementContaining(lrspline->getElement(0)->midpoint());
 
   // Global node numbers
   myMLGN.resize(nnod);
