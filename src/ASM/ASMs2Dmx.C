@@ -1110,10 +1110,7 @@ int ASMs2Dmx::evalPoint (const double* xi, double* param, Vec3& X) const
   param[0] = (1.0-xi[0])*surf->startparam_u() + xi[0]*surf->endparam_u();
   param[1] = (1.0-xi[1])*surf->startparam_v() + xi[1]*surf->endparam_v();
 
-  Go::Point X0;
-  surf->point(X0,param[0],param[1]);
-  for (unsigned char d = 0; d < nsd; d++)
-    X[d] = X0[d];
+  SplineUtils::point(X,param[0],param[1],surf.get());
 
   // Check if this point matches any of the control points (nodes)
   return this->searchCtrlPt(m_basis.front()->coefs_begin(),

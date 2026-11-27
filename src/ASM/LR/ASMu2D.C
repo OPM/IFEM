@@ -609,6 +609,10 @@ bool ASMu2D::generateFEMTopology ()
   nnod = lrspline->nBasisFunctions();
   nel  = lrspline->nElements();
 
+  // Force build of the element cache for the LR-spline surface
+  // to avoid a race in multithreaded sections
+  lrspline->getElementContaining(lrspline->getElement(0)->midpoint());
+
   this->generateBezierBasis();
 
   if (!MLGN.empty()) {
@@ -1991,10 +1995,7 @@ int ASMu2D::evalPoint (const double* xi, double* param, Vec3& X) const
     const_cast<ASMu2D*>(this)->nel = lrspline->nElements();
   }
 
-  int iel;
-#pragma omp critical
-  iel = lrspline->getElementContaining(u[0],u[1]);
-
+  int iel = lrspline->getElementContaining(u[0],u[1]);
   return this->evalPoint(iel,u,X);
 }
 

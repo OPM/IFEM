@@ -1221,10 +1221,7 @@ int ASMs3Dmx::evalPoint (const double* xi, double* param, Vec3& X) const
   for (int i = 0; i < 3; i++)
     param[i] = (1.0-xi[i])*svol->startparam(i) + xi[i]*svol->endparam(i);
 
-  Go::Point X0;
-  svol->point(X0,param[0],param[1],param[2]);
-  for (int i = 0; i < 3 && i < svol->dimension(); i++)
-    X[i] = X0[i];
+  SplineUtils::point(X,param[0],param[1],param[2],svol.get());
 
   // Check if this point matches any of the control points (nodes)
   return this->searchCtrlPt(m_basis.front()->coefs_begin(),
