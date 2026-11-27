@@ -21,6 +21,7 @@
 
 #include "TimeDomain.h"
 #include "FiniteElement.h"
+#include "Function.h"
 #include "GlobalIntegral.h"
 #include "IFEM.h"
 #include "LocalIntegral.h"
@@ -35,6 +36,7 @@
 #include <array>
 #include <fstream>
 #include <numeric>
+#include <sstream>
 #include <utility>
 
 
@@ -1541,4 +1543,48 @@ bool ASMu2Dmx::separateProjectionBasis () const
                       includeExtra ? m_basis.end()-1 : m_basis.end(),
                       [this](const SplinePtr& entry)
                       { return entry == projB; });
+}
+
+
+bool ASMu2Dmx::evaluate (const FunctionBase* func, RealArray& vec,
+                       int basisNum, double time) const
+{
+  if (basisNum < 1 || basisNum > static_cast<int>(m_basis.size()))
+  {
+    std::cerr <<" *** ASMu2Dmx::evaluate: Invalid basis "<< basisNum
+              <<", the patch has "<< m_basis.size() <<"."<< std::endl;
+    return false;
+  }
+
+  // An integrand for the thread groups of the projection, which uses none
+  class Projection : public IntegrandBase
+  {
+  public:
+    explicit Projection(unsigned short int n) : IntegrandBase(n) {}
+  };
+
+  // A single-basis patch evaluating its basis as rational where this does
+  class SingleBasis : public ASMu2D
+  {
+  public:
+    SingleBasis(unsigned char n_s, unsigned char n_f, bool rational)
+      : ASMu2D(n_s,n_f) { is_rational = rational; }
+  };
+
+  std::stringstream str;
+  str << *m_basis[basisNum-1];
+  SingleBasis pch(nsd,func->dim(),is_rational);
+  // The temporary patch is not part of the model, so it must not advance
+  // the global node and element counters
+  const int oldNod = gNod, oldEl = gEl;
+  const bool ok = pch.read(str) && pch.generateFEMTopology();
+  gNod = oldNod;
+  gEl = oldEl;
+  if (!ok)
+    return false;
+
+  // The quadrature configured for this patch is used for the projection
+  pch.setGauss(nGauss);
+  static_cast<ASMbase&>(pch).generateThreadGroups(Projection(nsd),true,false);
+  return pch.evaluate(func,vec,1,time);
 }

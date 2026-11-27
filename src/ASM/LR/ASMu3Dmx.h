@@ -128,6 +128,14 @@ public:
   virtual bool getSolution(Matrix& sField, const Vector& locSol,
                            const IntVec& nodes) const;
 
+  //! \brief Projects a function onto one of the bases.
+  //! \param[in] func The function to project
+  //! \param[out] vec The control point values of the function on the basis
+  //! \param[in] basisNum The basis to project onto
+  //! \param[in] time Current time
+  virtual bool evaluate(const FunctionBase* func, RealArray& vec,
+                        int basisNum, double time) const;
+
   using ASMu3D::evalSolution;
   //! \brief Evaluates the primary solution field at the given points.
   //! \param[out] sField Solution field
