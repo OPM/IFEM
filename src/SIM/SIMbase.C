@@ -447,9 +447,7 @@ bool SIMbase::preprocessC (const IntVec& ignored, bool fixDup, double time0)
       pch->generateThreadGroups(*myProblem,silence,lagMTOK);
 
   for (const Property& p : myProps)
-    if (p.pcode == Property::NEUMANN ||
-        p.pcode == Property::NEUMANN_GENERIC ||
-        p.pcode == Property::ROBIN)
+    if (p.pcode >= Property::NEUMANN && p.pcode <= Property::ROBIN)
       if (ASMbase* pch = this->getPatch(p.patch); pch && !pch->empty())
         if (abs(p.ldim)+1 == pch->getNoParamDim())
           pch->generateThreadGroups(p.lindx%10,silence,lagMTOK);
@@ -1555,9 +1553,9 @@ bool SIMbase::assembleSystem (const TimeDomain& time, const Vectors& prevSol,
   PROFILE1("Element assembly");
 
   // Lambda function for assembling the interior terms for a given patch
-  auto&& assembleInterior = [this,time,prevSol](IntegrandBase* integrand,
-                                                GlobalIntegral& integral,
-                                                ASMbase* pch, int pidx)
+  auto assembleInterior = [this,time,&prevSol](IntegrandBase* integrand,
+                                               GlobalIntegral& integral,
+                                               ASMbase* pch, int pidx)
   {
     if (!integral.haveContributions(pidx,myProps))
       return true;
@@ -1671,14 +1669,28 @@ bool SIMbase::assembleSystem (const TimeDomain& time, const Vectors& prevSol,
             ok = assembleInterior(it->second,sysQ,myModel[lp],1+lp);
     }
 
+    // Lambda function defining whether boundary contributions exist or not
+    auto hasBoundaryTerms = [&integr=it->first,&allInts=myInts]
+      (Property::Type pcode, int pindx)
+    {
+      if (integr == 0) // The main integrand
+      {
+        if (pcode == Property::NEUMANN)
+          return true;
+        else if (pcode == Property::ROBIN)
+          return allInts.size() == 1;
+      }
+      else if (integr == pindx) // Additional integrand, weak Dirichlet, etc.
+        return pcode == Property::NEUMANN_GENERIC || pcode == Property::ROBIN;
+      return false;
+    };
+
     // Assemble contributions from the Neumann boundary conditions
     // and other boundary integrals (Robin properties, contact, etc.)
     it->second->activateElmGroup();
     if (it->second->hasBoundaryTerms())
       for (p = myProps.begin(); p != myProps.end() && ok; ++p)
-        if ((p->pcode == Property::NEUMANN && it->first == 0) ||
-            ((p->pcode == Property::NEUMANN_GENERIC ||
-              p->pcode == Property::ROBIN) && it->first == p->pindx))
+        if (hasBoundaryTerms(p->pcode,p->pindx))
         {
           ASMbase* pch = this->getPatch(p->patch);
           if (!pch)
@@ -1706,7 +1718,8 @@ bool SIMbase::assembleSystem (const TimeDomain& time, const Vectors& prevSol,
           if (abs(p->ldim)+1 == pch->getNoParamDim())
           {
             if (p->pcode == Property::NEUMANN_GENERIC ||
-                this->initNeumann(p->pindx))
+                this->initNeumann(p->pindx) ||
+                p->pcode == Property::ROBIN)
             {
               if (msgLevel > 1)
                 IFEM::cout <<"\nAssembling Neumann matrix terms for boundary "
@@ -1722,7 +1735,8 @@ bool SIMbase::assembleSystem (const TimeDomain& time, const Vectors& prevSol,
           else if (abs(p->ldim) == 1 && pch->getNoParamDim() == 3)
           {
             if (p->pcode == Property::NEUMANN_GENERIC ||
-                this->initNeumann(p->pindx))
+                this->initNeumann(p->pindx) ||
+                p->pcode == Property::ROBIN)
             {
               if (msgLevel > 1)
                 IFEM::cout <<"\nAssembling Neumann matrix terms for edge "
@@ -2194,9 +2208,9 @@ bool SIMbase::solutionNorms (const TimeDomain& time,
   size_t nCmp = 0;
 
   // Lambda function for assembling the interior norm terms for a given patch
-  auto&& assembleNorms = [this,time,psol,ssol,&nCmp](NormBase* norm,
-                                                     GlbNorm& integral,
-                                                     ASMbase* pch, int pidx)
+  auto assembleNorms = [this,time,psol,&ssol,&nCmp](NormBase* norm,
+                                                    GlbNorm& integral,
+                                                    ASMbase* pch, int pidx)
   {
     if (!integral.haveContributions(pidx,myProps))
       return true;

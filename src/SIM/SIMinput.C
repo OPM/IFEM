@@ -670,7 +670,7 @@ bool SIMinput::parseBCTag (const tinyxml2::XMLElement* elem)
       this->setNeumann(nval,type,ndir,code);
     }
     else
-      this->setNeumann("",type,ndir,code);
+      this->setPropertyType(code,Property::NEUMANN_GENERIC);
 
     IFEM::cout << std::endl;
   }
@@ -802,8 +802,6 @@ bool SIMinput::parseBCTag (const tinyxml2::XMLElement* elem)
       this->setPropertyType(code,Property::ROBIN);
       if (const char* rval = getTextValue(); rval)
         this->setNeumann(rval,type,direction,code);
-      else
-        this->setNeumann("",type,direction,code);
     }
 
     IFEM::cout << std::endl;
