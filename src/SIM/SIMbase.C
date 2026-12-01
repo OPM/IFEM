@@ -2439,7 +2439,7 @@ bool SIMbase::solutionNorms (const TimeDomain& time,
   delete norm;
 
   // This gathers results for patches we do not own in case of DD model.
-  if (!adm.dd.isPartitioned())
+  if (!adm.dd.isPartitioned() || !eNorm)
     for (Vector& glbNorm : gNorm)
       adm.allReduceAsSum(static_cast<RealArray&>(glbNorm));
 
