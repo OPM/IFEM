@@ -160,6 +160,72 @@ TEST_CASE("TestASMu3D.ConstrainFaceScalar")
 }
 
 
+TEST_CASE("TestASMu3D.ConstrainFaceOpen")
+{
+  // An open face gives up its boundary, which is the four edges of the
+  // volume it runs into and not only the four corners of it.
+  auto&& fixedDofs = [](bool open)
+  {
+    ASMbase::resetNumbering();
+    ASMuCube pch(1);
+    REQUIRE(pch.uniformRefine(1,1));
+    REQUIRE(pch.uniformRefine(2,1));
+    REQUIRE(pch.generateFEMTopology());
+    pch.constrainFace(-1,open,1,0,1);
+
+    size_t fixed = 0;
+    for (size_t i = 1; i <= pch.getNoNodes(); i++)
+      if (pch.isFixed(pch.getNodeID(i),1))
+        ++fixed;
+    return fixed;
+  };
+
+  // Three functions along each side of the face, so what an open one keeps
+  // is the single function its boundary does not reach
+  CHECK(fixedDofs(false) == 9);
+  CHECK(fixedDofs(true) == 1);
+}
+
+
+TEST_CASE("TestASMu3D.ConstrainFaceOpenKeepsTheNeighbour")
+{
+  // What an open face gives up belongs to whoever else asks for it. The
+  // fitted values of the face are updated for the whole of it, so the
+  // boundary it does not prescribe has to be left out of that too.
+  MPCLess::compareSlaveDofOnly = true;
+  ASMbase::resetNumbering();
+  ASMuCube pch(1);
+  REQUIRE(pch.uniformRefine(0,1));
+  REQUIRE(pch.uniformRefine(1,1));
+  REQUIRE(pch.uniformRefine(2,1));
+  REQUIRE(pch.generateFEMTopology());
+
+  pch.constrainFace(-2,false,1,2,1); // the closed face owns its boundary
+  pch.constrainFace(-1,true,1,3,1);  // and the open one gives it up
+
+  LinearXFunc two(0.0,2.0);
+  LinearYFunc five(0.0,5.0);
+  REQUIRE(pch.updateDirichlet({{2,&two},{3,&five}},
+                              std::map<int,VecFunc*>(),0.0,nullptr,false));
+
+  // The edge the two faces share, bar the corners, which are interpolated
+  size_t shared = 0;
+  for (size_t n = 1; n <= pch.getNoNodes(); n++)
+  {
+    const Vec3 X = pch.getCoord(n);
+    if (fabs(X.x) > 1.0e-12 || fabs(X.y) > 1.0e-12) continue;
+    if (fabs(X.z) < 1.0e-12 || fabs(X.z-1.0) < 1.0e-12) continue;
+
+    const MPC* mpc = pch.findMPC(pch.getNodeID(n),1);
+    INFO("node " << n << " at " << X);
+    REQUIRE(mpc);
+    CHECK_THAT(mpc->getSlave().coeff, WithinAbs(2.0,1.0e-12));
+    ++shared;
+  }
+  REQUIRE(shared > 0);
+}
+
+
 TEST_CASE("TestASMu3D.ElementConnectivities")
 {
   const auto ref = std::array{
