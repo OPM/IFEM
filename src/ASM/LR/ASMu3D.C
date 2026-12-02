@@ -1086,13 +1086,12 @@ bool ASMu3D::integrate (Integrand& integrand,
       {
         // --- Compute average value of basis functions over the element -----
 
-        int ip = iel*ng[0]*ng[1]*ng[2] + firstIp;
         fe.Navg.resize(nen,true);
         double vol = 0.0;
         int ig = 0;
         for (int k = 0; k < ng[2]; k++)
           for (int j = 0; j < ng[1]; j++)
-            for (int i = 0; i < ng[0]; i++, ++ip, ++ig)
+            for (int i = 0; i < ng[0]; i++, ++ig)
             {
               const BasisFunctionVals& bfs = cache.getVals(iel,ig);
 

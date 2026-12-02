@@ -1045,8 +1045,6 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
   const int n1 = svol->numCoefs(0);
   const int n2 = svol->numCoefs(1);
   const int n3 = svol->numCoefs(2);
-  const int nel1 = n1 - p1 + 1;
-  const int nel2 = n2 - p2 + 1;
   const size_t nB = m_basis.size();
 
   std::vector<size_t> elem_sizes2(elem_size);
@@ -1138,22 +1136,10 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
               ok = false;
             if (!ok) break;
 
-            // Define some loop control variables depending on which face we are on
-            int nf1, j1, j2;
-            switch (abs(faceDir))
-            {
-              case 1: nf1 = nel2; j2 = i3-p3; j1 = i2-p2; break;
-              case 2: nf1 = nel1; j2 = i3-p3; j1 = i1-p1; break;
-              case 3: nf1 = nel1; j2 = i2-p2; j1 = i1-p1; break;
-              default: nf1 = j1 = j2 = 0;
-            }
-
-            int ip = (j2*nGP*nf1 + j1)*nGP;
-
             // --- Integration loop over all Gauss points along the face -------
 
-            for (int j = 0; j < nGP; j++, ip += nGP*(nf1-1))
-              for (int i = 0; i < nGP; i++, ip++, fe.iGP++)
+            for (int j = 0; j < nGP; j++)
+              for (int i = 0; i < nGP; i++, fe.iGP++)
               {
                 // Local element coordinates and parameter values
                 // of current integration point
