@@ -464,7 +464,7 @@ bool ASMu3D::connectBasis (int face, ASMu3D& neighbor, int nface, int norient,
 
 ASMu3D::DirichletFace::DirichletFace (LR::LRSplineVolume* sv,
                                       int dir, int d, int c, int offset)
-  : lr(sv), edg(LR::NONE), dof(d), code(c), corners{0,0,0,0}
+  : lr(sv), edg(LR::NONE), dof(d), code(c), corners{0,0,0,0}, open(false)
 {
   // Figure out what face we are at
   switch (dir) {
@@ -522,12 +522,43 @@ ASMu3D::DirichletFace::DirichletFace (LR::LRSplineVolume* sv,
 
     corners[i++] = corner.empty() ? 0 : offset + corner.front()->getId();
   }
+
+  using FaceEdge = std::array<int,4>;
+  static const std::map<LR::parameterEdge,FaceEdge> edges = {{
+      {LR::WEST,  {{LR::SOUTH, LR::NORTH, LR::BOTTOM, LR::TOP   }}},
+      {LR::EAST,  {{LR::SOUTH, LR::NORTH, LR::BOTTOM, LR::TOP   }}},
+      {LR::SOUTH, {{LR::WEST,  LR::EAST,  LR::BOTTOM, LR::TOP   }}},
+      {LR::NORTH, {{LR::WEST,  LR::EAST,  LR::BOTTOM, LR::TOP   }}},
+      {LR::BOTTOM,{{LR::WEST,  LR::EAST,  LR::SOUTH,  LR::NORTH }}},
+      {LR::TOP,   {{LR::WEST,  LR::EAST,  LR::SOUTH,  LR::NORTH }}}
+    }};
+
+  i = 0;
+  for (int side : edges.find(edg)->second)
+  {
+    std::vector<LR::Basisfunction*> onSide;
+    lr->getEdgeFunctions(onSide,static_cast<LR::parameterEdge>(edg|side));
+    sides[i].reserve(onSide.size());
+    for (LR::Basisfunction* b : onSide)
+      sides[i].push_back(offset + b->getId());
+    ++i;
+  }
 }
 
 
 bool ASMu3D::DirichletFace::isCorner (int b) const
 {
   return std::find(corners,corners+4,b) != corners+4;
+}
+
+
+bool ASMu3D::DirichletFace::isOnBoundary (int b) const
+{
+  for (const IntVec& side : sides)
+    if (std::find(side.begin(),side.end(),b) != side.end())
+      return true;
+
+  return false;
 }
 
 
@@ -549,17 +580,21 @@ void ASMu3D::constrainFace (int dir, bool open, int dof, int code, char basis)
 
   // Figure out what face we are at
   DirichletFace de(this->getBasis(basis), dir, dof, code, offset);
+  de.open = open;
 
   // Get all basis functions on this face
   std::vector<LR::Basisfunction*> faceFunctions;
   de.lr->getEdgeFunctions(faceFunctions,de.edg);
 
-  // Add constraints for all basis functions on the face
+  // Add constraints for the basis functions on the face.
+  // The corners are interpolatory, so they are
+  // given a positive code and evaluated directly rather than fitted.
   for (LR::Basisfunction* b : faceFunctions)
-    if (!de.isCorner(b->getId()+offset))
+    if (open && de.isOnBoundary(b->getId()+offset))
+      continue; // the boundary of the face, which an open one gives up
+    else if (!de.isCorner(b->getId()+offset))
       this->prescribe(b->getId()+offset, dof, -code);
-    else if (!open) // skip corners for open boundaries
-      // corners are always interpolated (positive 'code')
+    else
       this->prescribe(b->getId()+offset, dof, abs(code));
 
   if (code <= 0) return; // If no projection, we're done
@@ -2024,7 +2059,9 @@ bool ASMu3D::updateDirichlet (const std::map<int,RealFunc*>& func,
     // evaluation at the corners would give a physical field there.
     const bool piolaBC = this->isPiolaDirichlet(dfac.code);
     for (size_t j = 0; j < dfac.MLGN.size(); j++)
-      if (piolaBC || !dfac.isCorner(dfac.MLGN[j]))
+      if (dfac.open && dfac.isOnBoundary(dfac.MLGN[j]))
+        continue; // the boundary of an open face belongs to whoever took it
+      else if (piolaBC || !dfac.isCorner(dfac.MLGN[j]))
         for (int dofs = dfac.dof; dofs > 0; dofs /= 10)
         {
           int dof = dofs%10;
