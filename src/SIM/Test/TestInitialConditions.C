@@ -393,6 +393,66 @@ TEST_CASE("TestInitialConditions.ReadOntoAFieldOfItsOwn")
 }
 
 
+TEST_CASE("TestInitialConditions.FunctionOntoAFieldOfItsOwn")
+{
+  // A function onto a field of its own, with one value to the node, of a
+  // basis holding two fields, of no component, which is the first, as the
+  // wall distance of a turbulence model is given beside its two unknowns
+  FieldSIM sim(2,"Own");
+  Vector scalar(sim.getNoNodes(1));
+  std::fill(scalar.begin(),scalar.end(),-1.0);
+  sim.registerField("scalar",scalar);
+  REQUIRE(sim.loadXML("<initialcondition field='scalar' type='expression'>"
+                      "x+2*y</initialcondition>"));
+
+  // And the second component of the solution, keeping the first
+  std::fill(sim.sol.begin(),sim.sol.end(),-1.0);
+  REQUIRE(sim.loadXML("<initialcondition field='solution' type='expression'"
+                      " comp='2'>3*x</initialcondition>"));
+  REQUIRE(sim.setInitialConditions());
+
+  REQUIRE(scalar.size() == sim.getNoNodes(1));
+  for (size_t n = 0; n < scalar.size(); n++) {
+    const Vec4 X = sim.getNodeCoord(n+1);
+    CAPTURE(n, X.x, X.y);
+    REQUIRE_THAT(scalar[n], WithinAbs(X.x + 2.0*X.y, 1.0e-13));
+    REQUIRE(sim.sol[2*n] == -1.0);
+    REQUIRE_THAT(sim.sol[2*n+1], WithinAbs(3.0*X.x, 1.0e-13));
+  }
+
+  // A mixed patch takes a vector apart over the degrees of freedom of the
+  // whole solution, so a vector of the field's own is refused there
+  ASMmxBase::Type = ASMmxBase::FULL_CONT_RAISE_BASIS1;
+  MixedFieldSIM mx;
+  Vector own(mx.getNoNodes(1));
+  mx.registerField("own",own);
+  REQUIRE(mx.loadXML("<initialcondition field='own' type='expression'>x"
+                     "</initialcondition>"));
+  REQUIRE(!mx.setInitialConditions());
+}
+
+
+TEST_CASE("TestInitialConditions.FunctionOntoMoreComponentsThanTheBasis")
+{
+  // A function onto the second component of a field of its own with two
+  // values to the node, of a basis holding one field, keeping the first
+  FieldSIM sim(1,"More");
+  Vector own(2*sim.getNoNodes(1));
+  std::fill(own.begin(),own.end(),-1.0);
+  sim.registerField("own",own);
+  REQUIRE(sim.loadXML("<initialcondition field='own' type='expression'"
+                      " comp='2'>3*x</initialcondition>"));
+  REQUIRE(sim.setInitialConditions());
+
+  for (size_t n = 0; 2*n < own.size(); n++) {
+    const Vec4 X = sim.getNodeCoord(n+1);
+    CAPTURE(n, X.x);
+    REQUIRE(own[2*n] == -1.0);
+    REQUIRE_THAT(own[2*n+1], WithinAbs(3.0*X.x, 1.0e-13));
+  }
+}
+
+
 TEST_CASE("TestInitialConditions.ReadOntoAMixedBasisNamingNone")
 {
   ScratchFile out("TestInitialConditions_mixed");

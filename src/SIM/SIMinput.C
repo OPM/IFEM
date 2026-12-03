@@ -2144,13 +2144,40 @@ bool SIMinput::setInitialConditions (SIMdependency* fieldHolder)
       RealArray* field = fieldHolder->getField(ic.sim_field);
       if (!field) continue;
 
+      // The components of the solution are those of the basis, and those of
+      // a field of its own a whole number of them over the nodes of the basis,
+      // as of the initial conditions of files
+      int nFields = this->getNoFields(ic.basis);
+      if (field->size() != this->getNoDOFs())
+      {
+        const int ibas = ic.basis < 1 ? 1 : ic.basis;
+        const size_t gnod = this->getNoNodes(ibas);
+        bool mixed = false;
+        for (const ASMbase* pch : myModel)
+          mixed |= pch->getNoBasis() > 1;
+        if (mixed || gnod < 1 || field->size()%gnod > 0)
+        {
+          std::cerr <<" *** SIMinput::setInitialConditions: \""<< ic.sim_field
+                    <<"\" holds "<< field->size() <<" value(s), which is not"
+                    <<" a whole\n     number of components over the "<< gnod
+                    <<" node(s) of basis "<< ibas;
+          if (mixed)
+            std::cerr <<", or not the solution of the mixed patches";
+          std::cerr <<"."<< std::endl;
+          result = false;
+          continue;
+        }
+        nFields = field->size()/gnod;
+      }
+      // Component 0, as when none is given, is the first
+      const int comp = std::max(static_cast<int>(ic.component),1) - 1;
+
       IFEM::cout <<"\nLoading initial condition for \""<< ic.sim_field
                  <<"\" component "<< (int)ic.component
                  <<"\nfrom "<< ic.file_field <<" function";
       RealFunc* fn = utl::parseRealFunc(ic.function,ic.file_field);
       IFEM::cout << std::endl;
-      result &= this->project(*field,fn,ic.basis,ic.component-1,
-                              this->getNoFields(ic.basis));
+      result &= this->project(*field,fn,ic.basis,comp,nFields);
       delete fn;
     }
 

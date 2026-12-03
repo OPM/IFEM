@@ -2881,13 +2881,15 @@ bool SIMbase::project (RealArray& values, const FunctionBase* f,
     }
     else if (iField < nFields)
     {
-      // Interleave
+      // Interleave, with the components of the field on a single basis,
+      // which may be one of its own, and as packed by the basis of a mixed one
+      const unsigned char nndof = pch->getNoBasis() > 1 ? 0 : nFields;
       size_t i, k = iField;
       Vector loc_vector(loc_values.size()*nFields);
-      pch->extractNodeVec(values,loc_vector,0,basis);
+      pch->extractNodeVec(values,loc_vector,nndof,basis);
       for (i = 0; i < loc_values.size(); i++, k += nFields)
         loc_vector[k] = loc_values[i];
-      ok &= pch->injectNodeVec(loc_vector,values,0,basis);
+      ok &= pch->injectNodeVec(loc_vector,values,nndof,basis);
     }
     else
     {
