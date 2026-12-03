@@ -1956,6 +1956,53 @@ bool SIMinput::refine (const LR::RefineData& prm, Vectors& sol)
 }
 
 
+size_t SIMinput::ownFieldComponents (const RealArray& field, int basis,
+                                     const std::string& name) const
+{
+  const int ibas = basis < 1 ? 1 : basis;
+  const size_t gnod = this->getNoNodes(ibas);
+  size_t ncmp = 0;
+  if (gnod > 0 && field.size()%gnod == 0)
+    ncmp = field.size()/gnod;
+
+  if (ncmp < 1 || ncmp > 0xff)
+  {
+    std::cerr <<" *** SIMinput::ownFieldComponents: \""<< name
+              <<"\" holds "<< field.size() <<" value(s), which is not a"
+              <<" whole\n     number of components over the "<< gnod
+              <<" node(s) of basis "<< ibas <<"."<< std::endl;
+    return 0;
+  }
+
+  return ncmp;
+}
+
+
+int SIMinput::readBasis (HDF5Reader& reader, const ICInfo& it,
+                         PatchVec& basisVec)
+{
+  std::stringstream str;
+  str << it.geo_level << "/" << it.file_basis << "/basis";
+  const int nPatches = reader.getFieldSize(str.str());
+  if (!basisVec.empty())
+    return nPatches;
+
+  CharVec nf(1,this->getNoFields(it.basis));
+  for (int i = 0; i < nPatches; i++)
+    if (this->getLocalPatchIndex(i+1) > 0)
+    {
+      std::stringstream path, spg2;
+      path << it.geo_level << "/" << it.file_basis << "/basis/" << i+1;
+      std::string pg2;
+      reader.readString(path.str(),pg2);
+      spg2 << pg2;
+      basisVec.push_back(this->readPatch(spg2,i,nf));
+    }
+
+  return nPatches;
+}
+
+
 bool SIMinput::setInitialCondition (SIMdependency* fieldHolder,
                                     const std::string& fileName,
                                     const InitialCondVec& info)
@@ -1973,43 +2020,16 @@ bool SIMinput::setInitialCondition (SIMdependency* fieldHolder,
     if (!field) continue;
 
     if (!adm.dd.isPartitioned() || adm.getProcId() == 0) {
-      // Load basis
-      CharVec nf(1,this->getNoFields(it.basis));
       PatchVec& basisVec = basisMap[it.file_basis];
-      std::stringstream str;
-      str << it.geo_level << "/" << it.file_basis << "/basis";
-      int nPatches = hdf5reader.getFieldSize(str.str());
-      if (basisVec.empty())
-        for (int i = 0; i < nPatches; i++)
-          if (this->getLocalPatchIndex(i+1) > 0)
-          {
-            std::stringstream str, spg2;
-            str << it.geo_level << "/" << it.file_basis << "/basis/" << i+1;
-            std::string pg2;
-            hdf5reader.readString(str.str(),pg2);
-            spg2 << pg2;
-            basisVec.push_back(this->readPatch(spg2,i,nf));
-          }
+      const int nPatches = this->readBasis(hdf5reader,it,basisVec);
 
       const int ibas = it.basis < 1 ? 1 : it.basis;
 
       const bool isSol = field->size() == this->getNoDOFs();
-      size_t ncmpF = 0;
-      if (!isSol)
-      {
-        const size_t gnod = this->getNoNodes(ibas);
-        if (gnod > 0 && field->size()%gnod == 0)
-          ncmpF = field->size()/gnod;
-
-        if (ncmpF < 1 || ncmpF > 0xff)
-        {
-          std::cerr <<" *** SIMinput::setInitialCondition: \""<< it.sim_field
-                    <<"\" holds "<< field->size() <<" value(s), which is not a"
-                    <<" whole\n     number of components over the "<< gnod
-                    <<" node(s) of basis "<< ibas <<"."<< std::endl;
-          ok = false;
-        }
-      }
+      const size_t ncmpF = isSol ? 0 : this->ownFieldComponents(*field,it.basis,
+                                                                 it.sim_field);
+      if (!isSol && ncmpF < 1)
+        ok = false;
 
       // Load result field, patch by patch
       for (int i = 0; ok && i < nPatches; i++)
@@ -2141,48 +2161,54 @@ bool SIMinput::setInitialConditions (SIMdependency* fieldHolder)
     if (it.first != "nofile")
       result &= this->setInitialCondition(fieldHolder,it.first,it.second);
     else for (const ICInfo& ic : it.second)
-    {
-      // Do we have this field?
-      RealArray* field = fieldHolder->getField(ic.sim_field);
-      if (!field) continue;
+      result &= this->setInitialFunction(fieldHolder,ic);
 
-      // The components of the solution are those of the basis, and those of
-      // a field of its own a whole number of them over the nodes of the basis,
-      // as of the initial conditions of files
-      int nFields = this->getNoFields(ic.basis);
-      if (field->size() != this->getNoDOFs())
+  return result;
+}
+
+
+bool SIMinput::setInitialFunction (SIMdependency* fieldHolder,
+                                   const ICInfo& ic)
+{
+  // Do we have this field?
+  RealArray* field = fieldHolder->getField(ic.sim_field);
+  if (!field)
+    return true;
+
+  // A field other than the solution vector has a whole number of components
+  // in each node of the basis, as when read from file. The solution vector
+  // has the components of the basis.
+  size_t nFields = this->getNoFields(ic.basis);
+  if (field->size() != this->getNoDOFs())
+  {
+    for (const ASMbase* pch : myModel)
+      if (pch->getNoBasis() > 1)
       {
-        const int ibas = ic.basis < 1 ? 1 : ic.basis;
-        const size_t gnod = this->getNoNodes(ibas);
-        bool mixed = false;
-        for (const ASMbase* pch : myModel)
-          mixed |= pch->getNoBasis() > 1;
-        if (mixed || gnod < 1 || field->size()%gnod > 0)
-        {
-          std::cerr <<" *** SIMinput::setInitialConditions: \""<< ic.sim_field
-                    <<"\" holds "<< field->size() <<" value(s), which is not"
-                    <<" a whole\n     number of components over the "<< gnod
-                    <<" node(s) of basis "<< ibas;
-          if (mixed)
-            std::cerr <<", or not the solution of the mixed patches";
-          std::cerr <<"."<< std::endl;
-          result = false;
-          continue;
-        }
-        nFields = field->size()/gnod;
+        std::cerr <<" *** SIMinput::setInitialFunction: \""<< ic.sim_field
+                  <<"\" is not the solution, which is the only vector a"
+                  <<" mixed\n     basis can project an initial condition onto."
+                  << std::endl;
+        return false;
       }
-      // Component 0, as when none is given, is the first
-      const int comp = std::max(static_cast<int>(ic.component),1) - 1;
+    if ((nFields = this->ownFieldComponents(*field,ic.basis,ic.sim_field)) < 1)
+      return false;
+  }
+  const int comp = std::max(static_cast<int>(ic.component),1) - 1;
+  if (field->size() != this->getNoDOFs() && comp >= static_cast<int>(nFields))
+  {
+    std::cerr <<" *** SIMinput::setInitialFunction: \""<< ic.sim_field
+              <<"\" has "<< nFields <<" component(s), not component "
+              << comp+1 <<"."<< std::endl;
+    return false;
+  }
 
-      IFEM::cout <<"\nLoading initial condition for \""<< ic.sim_field
-                 <<"\" component "<< (int)ic.component
-                 <<"\nfrom "<< ic.file_field <<" function";
-      RealFunc* fn = utl::parseRealFunc(ic.function,ic.file_field);
-      IFEM::cout << std::endl;
-      result &= this->project(*field,fn,ic.basis,comp,nFields);
-      delete fn;
-    }
-
+  IFEM::cout <<"\nLoading initial condition for \""<< ic.sim_field
+             <<"\" component "<< (int)ic.component
+             <<"\nfrom "<< ic.file_field <<" function";
+  RealFunc* fn = utl::parseRealFunc(ic.function,ic.file_field);
+  IFEM::cout << std::endl;
+  bool result = fn ? this->project(*field,fn,ic.basis,comp,nFields) : false;
+  delete fn;
   return result;
 }
 

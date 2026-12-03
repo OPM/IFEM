@@ -453,6 +453,19 @@ TEST_CASE("TestInitialConditions.FunctionOntoMoreComponentsThanTheBasis")
 }
 
 
+TEST_CASE("TestInitialConditions.FunctionOntoAComponentTheFieldLacks")
+{
+  // The second component of a field of its own with one value to the node
+  // is refused, rather than written onto its only one
+  FieldSIM sim(2,"Lacks");
+  Vector scalar(sim.getNoNodes(1));
+  sim.registerField("scalar",scalar);
+  REQUIRE(sim.loadXML("<initialcondition field='scalar' type='expression'"
+                      " comp='2'>x</initialcondition>"));
+  REQUIRE(!sim.setInitialConditions());
+}
+
+
 TEST_CASE("TestInitialConditions.ReadOntoAMixedBasisNamingNone")
 {
   ScratchFile out("TestInitialConditions_mixed");

@@ -19,6 +19,7 @@
 #include "Interface.h"
 #include "Vec3.h"
 
+class HDF5Reader;
 class ModelGenerator;
 class IntFunc;
 
@@ -320,6 +321,23 @@ private:
   bool setInitialCondition(SIMdependency* fieldHolder,
                            const std::string& fileName,
                            const InitialCondVec& info);
+  //! \brief Reads the patches of the basis of an initial condition from file.
+  //! \param reader The file reader
+  //! \param[in] it Initial condition information of the basis
+  //! \param basisVec The patches of the basis
+  //! \return The number of patches of the basis in the file
+  int readBasis(HDF5Reader& reader, const ICInfo& it, PatchVec& basisVec);
+  //! \brief Sets an initial condition from a function.
+  //! \param fieldHolder The SIM-object to inject the initial condition into
+  //! \param[in] ic Initial condition information
+  bool setInitialFunction(SIMdependency* fieldHolder, const ICInfo& ic);
+  //! \brief Returns the components of a field.
+  //! \param[in] field The field
+  //! \param[in] basis The basis
+  //! \param[in] name The name of the field, for the message
+  //! \return The number of components or 0 on error
+  size_t ownFieldComponents(const RealArray& field, int basis,
+                            const std::string& name) const;
 
 protected:
   ModelGenerator* myGen; //!< Model generator
