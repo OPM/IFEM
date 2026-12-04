@@ -1668,8 +1668,10 @@ size_t SIMinput::setPropertyType (int code, Property::Type ptype,
         {
           // Let all analytical boundary condition properties receive the same
           // property code, because there can only be one analytical solution
+          // for a given set of components.
           for (PropertyVec::iterator q = myProps.begin(); q != p; ++q)
-            if (ptype == q->pcode && basis == q->basis)
+            if (ptype == q->pcode && basis == q->basis &&
+                abs(code) % 1000000 == abs(q->pindx) % 1000000)
             {
               p->pindx = abs(q->pindx);
               break;

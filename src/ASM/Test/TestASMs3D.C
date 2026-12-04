@@ -417,7 +417,7 @@ TEST_CASE("TestASMs3D.ConstrainFaceLocal")
       CHECK_THAT(mpc->getSlave().coeff, WithinAbs(pch.getCoord(n).x, 1e-12));
       prescribed.push_back(n);
     }
-  CHECK(prescribed.size() == 16);
+  REQUIRE(prescribed.size() == 16);
 }
 
 
