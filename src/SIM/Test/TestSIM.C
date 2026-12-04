@@ -21,6 +21,7 @@
 
 #include <array>
 #include <fstream>
+#include <map>
 #include <memory>
 
 
@@ -342,6 +343,49 @@ TEST_CASE("TestSIM.ClosureOfAnItemNamedAgain")
   CHECK(fixedNodes(nullptr) == 5);
   CHECK(fixedNodes("start") == 4);
   CHECK(fixedNodes("open") == 3);
+}
+
+
+TEST_CASE("TestSIM3D.AnalyticalConditionsPerComponent")
+{
+  // Conditions taken from the analytical solution share one property code,
+  // there being one such solution to take them from, but only where they
+  // constrain the same components. The code carries those in its last six
+  // digits and its uniqueness in the millions above them, so the second
+  // face here is handed a code of its own before it is merged with the
+  // first, and the third, on a component of its own, keeps the one it got.
+  SIM3D sim(3);
+  REQUIRE(sim.loadXML("<geometry><topologysets>"
+                      "<set name='west' type='face'>"
+                      "<item patch='1'>1</item></set>"
+                      "<set name='east' type='face'>"
+                      "<item patch='1'>2</item></set>"
+                      "<set name='south' type='face'>"
+                      "<item patch='1'>3</item></set>"
+                      "</topologysets></geometry>"));
+  REQUIRE(sim.loadXML("<boundaryconditions>"
+                      "<dirichlet set='west' comp='12' type='anasol'/>"
+                      "<dirichlet set='east' comp='12' type='anasol'/>"
+                      "<dirichlet set='south' comp='3' type='anasol'/>"
+                      "</boundaryconditions>"));
+
+  std::map<int,int> code; // Local face index -> property code
+  for (auto p = sim.begin_prop(); p != sim.end_prop(); ++p)
+  {
+    CHECK(p->pcode == Property::DIRICHLET_ANASOL);
+    code[p->lindx] = p->pindx;
+  }
+  REQUIRE(code.size() == 3);
+
+  // The two which constrain the same components end on the same code,
+  // and that code still names those components
+  CHECK(code[1] == code[2]);
+  CHECK(code[1] % 1000000 == 12);
+
+  // The one which constrains another component is not merged into them,
+  // which would have left its own components unconstrained
+  CHECK(code[3] != code[1]);
+  CHECK(code[3] % 1000000 == 3);
 }
 
 
