@@ -90,6 +90,11 @@ public:
   //! \brief Returns the linear system type.
   LinAlg::LinearSystemType getLinSysType() const { return params.getLinSysType(); }
 
+  //! \brief Set least-squares commutator options
+  //! \param[in] prefix The prefix of the block to set parameters for
+  //! \param[in] map The settings to apply
+  static void setLSCOptions(const std::string& prefix, const SettingMap& map);
+
 protected:
   //! \brief Set directional smoother
   //! \param[in] pc The preconditioner to add smoother for
@@ -113,11 +118,6 @@ protected:
   //! \param[in] prefix The prefix of the block to set parameters for
   //! \param[in] map The settings to apply
   void setHypreOptions(const std::string& prefix, const SettingMap& map);
-
-  //! \brief Set least-squares commutator options
-  //! \param[in] prefix The prefix of the block to set parameters for
-  //! \param[in] map The settings to apply
-  void setLSCOptions(const std::string& prefix, const SettingMap& map);
 
   //! \brief Setup the coarse solver in a multigrid
   //! \param[in] pc The preconditioner to set coarse solver for
