@@ -16,7 +16,10 @@
 
 #include "PETScSupport.h"
 
+#include <vector>
+
 class ProcessAdm;
+class SettingMap;
 
 
 /*!
@@ -44,7 +47,16 @@ public:
 
   //! \brief Sets up whatever the preconditioner needs to be applied.
   //! \param[in] adm The process administrator the solve lives on
-  virtual bool setUp(const ProcessAdm& adm) = 0;
+  //! \param[in] blocks The blocks of the two by two system, in the order
+  //! \code
+  //!   [ 0  1 ]
+  //!   [ 2  3 ]
+  //! \endcode
+  //! \param[in] params The settings of the block being preconditioned, for
+  //! an approximation which has solves of its own to configure
+  virtual bool setUp(const ProcessAdm& adm,
+                     const std::vector<Mat>& blocks,
+                     const SettingMap& params) = 0;
 
   //! \brief Applies the preconditioner to a vector.
   //! \param[in] x The vector to apply it to
