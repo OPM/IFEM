@@ -840,19 +840,51 @@ bool SAM::applyDirichlet (Vector& dofVec) const
 }
 
 
+void SAM::doForAllDofsOfType (char dofType,
+                              std::function<void(size_t)> doIt) const
+{
+  for (int i = 0; i < nnod; i++)
+    if (nodeType.empty() || nodeType[i] == dofType ||
+        (nodeType[i] == 'D' && !dof_type.empty()))
+      for (int j = madof[i]-1; j < madof[i+1]-1; j++)
+        if (dof_type.empty() || dof_type[j] == dofType ||
+            (!nodeType.empty() && nodeType[i] != 'D'))
+          doIt(j);
+}
+
+
+void SAM::scaleVec (Vector& dofVec, Real scaleFac, char dofType) const
+{
+  if (dofType == 'A') // Consider all DOF types
+    dofVec *= scaleFac;
+
+  else if (!nodeType.empty() || !dof_type.empty())
+    // Consider only the dofType DOFs
+    this->doForAllDofsOfType(dofType, [&dofVec,scaleFac](size_t j) {
+                               if (j < dofVec.size())
+                                 dofVec[j] *= scaleFac;
+                             });
+
+  else if (dofType == 'D') // All DOFs are of type 'D' (the default)
+    dofVec *= scaleFac;
+}
+
+
 Real SAM::dot (const Vector& x, const Vector& y, char dofType) const
 {
-  if ((nodeType.empty() && dof_type.empty()) || dofType == 'A')
-    return x.dot(y); // All DOFs are of the same type, or consider all of them
-
-  // Consider only the dofType DOFs
-  int i, j, n = x.size() < y.size() ? x.size() : y.size();
   Real retVal = Real(0);
-  for (i = 0; i < nnod; i++)
-    if (nodeType.empty() || nodeType[i] == dofType)
-      for (j = madof[i]-1; j < madof[i+1]-1 && j < n; j++)
-        if (dof_type.empty() || dof_type[j] == dofType)
-          retVal += x[j]*y[j];
+  if (dofType == 'A') // Consider all DOF types
+    retVal = x.dot(y);
+
+  else if (!nodeType.empty() || !dof_type.empty())
+    // Consider only the dofType DOFs
+    this->doForAllDofsOfType(dofType, [&x,&y,&retVal](size_t j) {
+                               if (j < x.size() && j < y.size())
+                                 retVal += x[j]*y[j];
+                             });
+
+  else if (dofType == 'D') // All DOFs are of type 'D' (the default)
+    retVal = x.dot(y);
 
   return retVal;
 }
@@ -860,22 +892,24 @@ Real SAM::dot (const Vector& x, const Vector& y, char dofType) const
 
 Real SAM::normL2 (const Vector& x, char dofType) const
 {
-  if (x.empty() || nnod < 1)
+  if (x.empty() || nnod < 1) // Empty vector
     return Real(0);
   else if (nodeType.empty() && dof_type.empty())
-    return x.norm2()/sqrt(x.size()); // All DOFs are of the same type
+    // All DOFs are of the same type, compute only for 'D'
+    return dofType == 'D' ? x.norm2()/sqrt(x.size()) : Real(0);
+  else if (dofType == 'A')
+    return Real(-1); // Invalid input, can't do L2-norm of mixed DOFs
 
   // Consider only the dofType DOFs
-  int count, i, j, n = x.size();
   Real retVal = Real(0);
-  for (count = i = 0; i < nnod; i++)
-    if (nodeType.empty() || nodeType[i] == dofType)
-      for (j = madof[i]-1; j < madof[i+1]-1 && j < n; j++)
-        if (dof_type.empty() || dof_type[j] == dofType)
-        {
-          retVal += x[j]*x[j];
-          count ++;
-        }
+  int count = 0;
+  this->doForAllDofsOfType(dofType, [&x,&count,&retVal](size_t j) {
+                             if (j < x.size())
+                             {
+                               retVal += x[j]*x[j];
+                               count ++;
+                             }
+                           });
 
   return count > 0 ? sqrt(retVal/count) : retVal;
 }

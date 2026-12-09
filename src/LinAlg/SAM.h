@@ -15,8 +15,9 @@
 #define _SAM_H
 
 #include "MatVec.h"
-#include <set>
+#include <functional>
 #include <map>
+#include <set>
 
 class SystemMatrix;
 class SystemVector;
@@ -244,11 +245,18 @@ public:
   //! \brief Applies the Dirichlet BCs and constraints to the given vector.
   //! \param dofVec Degrees of freedom vector, length = NDOF
   //!
-  //! \details The fixed DOFs are zero, and the constrained DOFs satisfy their
-  //! constraint equations, with the values of their master DOFs in the vector.
-  //! This method is typically used with explicit time integration, and for
-  //! initial conditions.
+  //! \details The fixed DOFs are zero, and the constrained DOFs will satisfy
+  //! their associate constraint equations, using the master DOF values
+  //! from the given vector.
+  //! This method is typically used with explicit time integration,
+  //! and for initial conditions.
   bool applyDirichlet(Vector& dofVec) const;
+
+  //! \brief Applies a scaling to all vector components of given DOF-type.
+  //! \param dofVec Degrees of freedom vector, length = NDOF
+  //! \param[in] scaleFac The scaling factor to apply
+  //! \param[in] dofType Only scale DOF components of this type
+  void scaleVec(Vector& dofVec, Real scaleFac, char dofType = 'D') const;
 
   //! \brief Computes the dot-product of two vectors of length NDOF.
   //! \param[in] x The first vector of the dot-product
@@ -326,6 +334,10 @@ protected:
   void printCEQ(std::ostream& os, int iceq) const;
   //! \brief Prints out the equation number mapping to the given stream.
   void printMEQN(std::ostream& os) const;
+
+  //! \brief Invokes \a doIt for all DOFs of type \a dofType.
+  void doForAllDofsOfType(char dofType,
+                          std::function<void(size_t)> doIt) const;
 
 private:
   int mpar[50]; //!< Matrix of parameters

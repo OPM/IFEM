@@ -23,46 +23,28 @@
 
 namespace
 {
-  using IntMat  = std::vector<IntVec>;
   using CharVec = std::vector<unsigned char>;
 
+  void check_intmatrices_equal (const SAM* sam, const std::string& path)
+  {
+    std::vector<IntSet> A;
+    sam->getDofCouplings(A);
 
-std::istream& operator>> (std::istream& is, IntVec& v)
-{
-  size_t nv;
-  is >> nv;
-  v.resize(nv);
-  for (size_t i = 0; i < nv; i++)
-    is >> v[i];
+    std::ifstream ifs(path);
+    for (size_t i = 0; i < A.size(); i++)
+    {
+      size_t nv;
+      ifs >> nv;
+      REQUIRE(nv >= A[i].size());
 
-  return is;
-}
-
-
-IntMat readIntMatrix (size_t r, const std::string& file)
-{
-  IntMat result(r);
-  std::ifstream f(file);
-  for (size_t i = 0; i < r; i++)
-    f >> result[i];
-
-  return result;
-}
-
-
-void check_intmatrices_equal (const SAM* sam, const std::string& path)
-{
-  std::vector<IntSet> A;
-  sam->getDofCouplings(A);
-
-  size_t i, j;
-  IntSet::const_iterator it;
-  IntMat B = readIntMatrix(A.size(), path);
-  for (i = 0; i < A.size(); i++)
-    for (it = A[i].begin(), j = 0; it != A[i].end(); ++it, j++)
-      CHECK(*it == B[i][j]);
-};
-
+      IntVec B(nv);
+      for (int& b : B)
+        ifs >> b;
+      size_t j = 0;
+      for (int a : A[i])
+        CHECK(a == B[j++]);
+    }
+  };
 
   class MySIM : public SIM2D
   {
@@ -272,8 +254,8 @@ TEST_CASE("TestSAM.Norms")
 
 TEST_CASE("TestSAM.ApplyDirichletPeriodic")
 {
-  // Periodic in x, with the edge y = 0 fixed. With mixed bases the
-  // periodicity is imposed by constraint equations.
+  // Periodic in x, with the edge y = 0 fixed.
+  // With mixed bases the periodicity is imposed by constraint equations.
   const char* geometry = "<geometry>"
     "<refine patch='1' u='3' v='3'/>"
     "<periodic patch='1' dir='1'/>"
@@ -317,4 +299,23 @@ TEST_CASE("TestSAM.ApplyDirichletPeriodic")
   }
   // All nodes at x = 1 are constrained, except the fixed corner
   REQUIRE(nslave == sam->getNoConstraints() + 1);
+}
+
+
+TEST_CASE("TestSAM.ScaleDOFs")
+{
+  MySIM sim("src/LinAlg/Test/refdata/sam_2D_1P.xinp",CharVec{1,1});
+
+  const SAM* sam = sim.getSAM();
+  Vector v(sam->getNoDOFs());
+  std::iota(v.begin(),v.end(),1.0);
+  Vector u(v);
+  sam->scaleVec(u,100.0,'D');
+
+  const int nnodD = sam->getNoNodes('D');
+  for (size_t i = 0; i < u.size(); i++)
+    if (static_cast<int>(i) < nnodD)
+      CHECK(u[i] == v[i]*100.0);
+    else
+      CHECK(u[i] == v[i]);
 }
