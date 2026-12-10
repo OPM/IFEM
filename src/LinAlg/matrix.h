@@ -95,16 +95,6 @@ namespace utl //! General utility classes and functions.
                          [tol](T v) { return std::fabs(v) <= tol; });
     }
 
-    //! \brief Position of the first element which is not a finite number.
-    //! \details The position is one-based, as the degrees of freedom of a
-    //! solution vector are counted, and zero if every element is finite.
-    size_t notFinite() const
-    {
-      const ConstVecIter it = std::find_if(myVec.begin(), myVec.end(),
-                                           [](T v) { return !std::isfinite(v); });
-      return it == myVec.end() ? 0 : 1 + std::distance(myVec.begin(),it);
-    }
-
     //! \brief Convenience alias for const iterators.
     using ConstVecIter = typename std::vector<T>::const_iterator;
     //! \brief Convenience alias for non-const iterators.
@@ -118,6 +108,16 @@ namespace utl //! General utility classes and functions.
     VecIter begin(){ return myVec.begin(); }
     //! \brief End of the vector container, for update.
     VecIter end() { return myVec.end(); }
+
+    //! \brief Position of the first element which is not a finite number.
+    //! \details The returned value is a one-based array index.
+    //! If all vector elements are finite, zero is returned.
+    size_t notFinite() const
+    {
+      const ConstVecIter it = std::find_if(myVec.begin(), myVec.end(), [](T v)
+                                           { return !std::isfinite(v); });
+      return it == myVec.end() ? 0 : 1 + std::distance(myVec.begin(),it);
+    }
 
     //! \brief Type casting operator, for access.
     operator const std::vector<T>&() const { return myVec; }
@@ -1861,6 +1861,9 @@ namespace utl //! General utility classes and functions.
   {
     if (X.size() < 1)
       s <<" (empty)";
+    else if (std::find_if(X.begin(), X.end(), [](T x)
+                          { return trunc(x) != T(0); }) == X.end())
+      s <<" (all zero, size="<< X.size() <<")";
     else for (size_t i = 0; i < X.size(); i++)
       s << ((i%nval_per_line) ? ' ':'\n') << trunc(X[i]);
 
@@ -1919,6 +1922,9 @@ namespace utl //! General utility classes and functions.
   {
     if (A.rows() < 1 || A.cols() < 1)
       return s <<" (empty)"<< std::endl;
+    else if (std::find_if(A.toVec().begin(), A.toVec().end(), [](T x)
+                          { return trunc(x) != T(0); }) == A.toVec().end())
+      return s <<" (all zero, "<< A.rows() <<"x"<< A.cols() <<")"<< std::endl;
 
     bool symm = A.isSymmetric(zero_print_tol);
     for (size_t i = 1; i <= A.rows(); i++)
