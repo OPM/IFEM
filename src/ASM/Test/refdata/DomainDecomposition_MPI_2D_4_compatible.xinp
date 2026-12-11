@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+
+<simulation>
+
+  <!-- Four aligned patches of a compatible pair, one on each process.
+       The vertex connection of the diagonal patches ties no basis of it. !-->
+  <geometry>
+    <partitioning procs="4" nperproc="1"/>
+    <patchfile>src/ASM/Test/refdata/square-4-orient0.g2</patchfile>
+    <raiseorder lowerpatch="1" upperpatch="4" u="1" v="1"/>
+    <refine lowerpatch="1" upperpatch="4" u="1" v="1"/>
+    <topology>
+      <connection master="1" medge="4" slave="2" sedge="3"/>
+      <connection master="1" medge="2" slave="3" sedge="1"/>
+      <connection master="2" medge="2" slave="4" sedge="1"/>
+      <connection master="3" medge="4" slave="4" sedge="3"/>
+      <connection master="1" midx="4"  slave="4" sidx="1" dim="0"/>
+    </topology>
+  </geometry>
+
+</simulation>

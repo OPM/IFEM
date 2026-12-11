@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+
+<simulation>
+
+  <!-- Eight aligned patches of a compatible pair, two on each process !-->
+  <geometry>
+    <partitioning procs="4" nperproc="2"/>
+    <patchfile>src/ASM/Test/refdata/cube-8-orient0.g2</patchfile>
+    <raiseorder lowerpatch="1" upperpatch="8" u="1" v="1" w="1"/>
+    <refine lowerpatch="1" upperpatch="8" u="1" v="1" w="1"/>
+
+    <topology>
+      <connection master="1" mface="2" slave="2" sface="1"/>
+      <connection master="1" mface="4" slave="3" sface="3"/>
+      <connection master="1" mface="6" slave="5" sface="5"/>
+
+      <connection master="2" mface="4" slave="4" sface="3"/>
+      <connection master="2" mface="6" slave="6" sface="5"/>
+
+      <connection master="3" mface="2" slave="4" sface="1"/>
+      <connection master="3" mface="6" slave="7" sface="5"/>
+
+      <connection master="4" mface="6" slave="8" sface="5"/>
+
+      <connection master="5" mface="2" slave="6" sface="1"/>
+      <connection master="5" mface="4" slave="7" sface="3"/>
+
+      <connection master="6" mface="4" slave="8" sface="3"/>
+
+      <connection master="7" mface="2" slave="8" sface="1"/>
+    </topology>
+  </geometry>
+
+</simulation>
