@@ -6,14 +6,7 @@
   <geometry>
     <partitioning procs="4" nperproc="2"/>
     <patchfile>src/ASM/Test/refdata/cube-8-orient7.g2</patchfile>
-    <refine patch="1" u="1" v="1" w="1"/>
-    <refine patch="2" u="1" v="1" w="1"/>
-    <refine patch="3" u="1" v="1" w="1"/>
-    <refine patch="4" u="1" v="1" w="1"/>
-    <refine patch="5" u="1" v="1" w="1"/>
-    <refine patch="6" u="1" v="1" w="1"/>
-    <refine patch="7" u="1" v="1" w="1"/>
-    <refine patch="8" u="1" v="1" w="1"/>
+    <refine lowerpatch="1" upperpatch="8" u="1" v="1" w="1"/>
 
     <topology>
       <connection master="1" mface="6" slave="2" sface="5"/>
