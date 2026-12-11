@@ -128,6 +128,22 @@ Vec3 ASMs1DLag::getCoord (size_t inod) const
 }
 
 
+double ASMs1DLag::getElementCorners (int iel, Vec3Vec& XC, RealArray* uC) const
+{
+  XC.clear();
+  if (uC) uC->clear();
+  if (iel < 1 || static_cast<size_t>(iel) > MNPC.size() ||
+      MNPC[iel-1].size() < static_cast<size_t>(p1))
+    return -1.0;
+
+  // The ends are the first and last of the p1 nodes of the element, which
+  // any Lagrange multipliers of the element follow
+  const IntVec& mnpc = MNPC[iel-1];
+  XC = { coord[mnpc.front()], coord[mnpc[p1-1]] };
+  return ASM1D::getElementSize(XC);
+}
+
+
 Vec3 ASMs1DLag::getElementCenter (int iel) const
 {
   if (iel < 1 || static_cast<size_t>(iel) > MNPC.size())
@@ -141,6 +157,16 @@ Vec3 ASMs1DLag::getElementCenter (int iel) const
     return this->ASMs1D::getElementCenter(iel);
 
   return this->getGeometricCenter(MNPC[--iel]);
+}
+
+
+void ASMs1DLag::getElementBorders (int iel, double* ub) const
+{
+  // The element ends are the first and last nodes of the element
+  RealArray u;
+  this->getGridParameters(u,p1-1);
+  ub[0] = u[(iel-1)*(p1-1)];
+  ub[1] = u[iel*(p1-1)];
 }
 
 

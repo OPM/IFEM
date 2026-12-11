@@ -12,6 +12,7 @@
 
 #include "ASMSquare.h"
 #include "ASMTrap.h"
+#include "ASMs2DTri.h"
 #include "ASM2DTests.h"
 #include "IntegrationPointCounter.h"
 
@@ -182,4 +183,23 @@ TEST_CASE("TestASMs2D.Write")
 TEST_CASE("TestASMs2D.QuadratureChange")
 {
   checkQuadratureChange<ASMSquare>(2);
+}
+
+
+TEST_CASE("TestASMs2DTri.ElementCorners")
+{
+  // A triangle has no corners of the tensor-product layout, also not with a
+  // Lagrange multiplier making its connectivity as long as a quadrilateral's
+  ASMbase::resetNumbering();
+  ASMs2DTri pch;
+  std::stringstream geo("200 1 0 0\n2 0\n2 2\n0 0 1 1\n2 2\n0 0 1 1\n"
+                        "0 0\n1 0\n0 1\n1 1\n");
+  REQUIRE(pch.read(geo));
+  REQUIRE(pch.generateFEMTopology());
+  REQUIRE(pch.getNoElms() == 2);
+  REQUIRE(pch.addLagrangeMultipliers(1,{100},1));
+
+  std::vector<Vec3> XC;
+  CHECK(pch.getElementCorners(1,XC) < 0.0);
+  CHECK(XC.empty());
 }

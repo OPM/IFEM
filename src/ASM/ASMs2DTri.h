@@ -57,6 +57,13 @@ public:
   //! \brief Computes the number of boundary integration points in this patch.
   virtual void getNoBouPoints(size_t& nPt, char ldim, char lindx);
 
+  //! \brief Computes the element corner coordinates.
+  //! \details The element corners are not available, since the elements are
+  //! triangles and not the quadrilaterals of the tensor-product patches.
+  virtual double getElementCorners(int iel, std::vector<Vec3>& XC,
+                                   RealArray* uC = nullptr) const
+  { return this->ASMbase::getElementCorners(iel,XC,uC); }
+
 
   // Methods for integration of finite element quantities.
   // These are the main computational methods of the ASM class hierarchy.
