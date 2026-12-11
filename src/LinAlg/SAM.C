@@ -729,6 +729,28 @@ bool SAM::getNodeEqns (IntVec& mnen, int inod) const
 }
 
 
+Real SAM::getConstraint (int iceq, IntVec& meq, RealArray& coef) const
+{
+  meq.clear();
+  coef.clear();
+  if (iceq < 1 || iceq > nceq)
+    return Real(0);
+
+  // The first entry of the constraint is its constant term, and the
+  // following entries are the coefficients of the DOFs it is made of
+  const int ip = mpmceq[iceq-1];
+  for (int jp = ip; jp < mpmceq[iceq]-1; jp++)
+    if (mmceq[jp] > 0)
+      if (int ieq = meqn[mmceq[jp]-1]; ieq > 0)
+      {
+        meq.push_back(ieq);
+        coef.push_back(ttcc[jp]);
+      }
+
+  return ttcc[ip-1];
+}
+
+
 std::pair<int,int> SAM::getNodeDOFs (int inod) const
 {
   if (inod < 1 || inod > nnod) return { 0, 0 };

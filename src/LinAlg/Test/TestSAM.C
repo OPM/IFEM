@@ -302,6 +302,55 @@ TEST_CASE("TestSAM.ApplyDirichletPeriodic")
 }
 
 
+TEST_CASE("TestSAM.Constraint")
+{
+  // Periodic in x, such that the nodes on one side are those on the other
+  const char* geometry = "<geometry>"
+    "<refine patch='1' u='3' v='3'/>"
+    "<periodic patch='1' dir='1'/>"
+    "</geometry>";
+
+  SIM2D sim({1,1});
+  REQUIRE(sim.loadXML(geometry));
+  REQUIRE(sim.preprocess());
+  const SAM* sam = sim.getSAM();
+  REQUIRE(sam->getNoConstraints() > 0);
+
+  IntVec meq;
+  RealArray coef;
+  int nconstr = 0;
+  const int* meqn = sam->getMEQN();
+  const int nnod = sim.getNoNodes();
+  for (int inod = 1; inod <= nnod; inod++)
+    if (int ieq = meqn[inod-1]; ieq < 0)
+    {
+      // The constraint is the node on the opposite side with the same y,
+      // with nothing added
+      REQUIRE(sam->getConstraint(-ieq,meq,coef) == 0.0);
+      REQUIRE(meq.size() == 1);
+      REQUIRE(coef == RealArray{1.0});
+      const Vec4 X = sim.getNodeCoord(inod);
+      int master = 0;
+      for (int jnod = 1; jnod <= nnod && !master; jnod++)
+        if (meqn[jnod-1] == meq.front())
+          master = jnod;
+      REQUIRE(master > 0);
+      const Vec4 Y = sim.getNodeCoord(master);
+      REQUIRE(X.x + Y.x == 1.0);
+      REQUIRE(X.x*Y.x == 0.0);
+      REQUIRE(Y.y == X.y);
+      ++nconstr;
+    }
+  REQUIRE(nconstr == sam->getNoConstraints());
+
+  // Out of range
+  REQUIRE(sam->getConstraint(0,meq,coef) == 0.0);
+  REQUIRE(meq.empty());
+  REQUIRE(sam->getConstraint(nconstr+1,meq,coef) == 0.0);
+  REQUIRE(coef.empty());
+}
+
+
 TEST_CASE("TestSAM.ScaleDOFs")
 {
   MySIM sim("src/LinAlg/Test/refdata/sam_2D_1P.xinp",CharVec{1,1});
