@@ -519,6 +519,10 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
 
   IFEM::cout << "\tEstablishing global node numbers" << std::endl;
 
+  // A failure does not return at once, since this process has to take part
+  // in the remaining exchanges for the others not to hang. It is reported to
+  // all processes by the caller instead.
+  bool ok = true;
   IntVec locLMs, glbLMs;
   for (size_t n = 1; n <= sim.getPatch(1)->getNoNodes(); ++n) {
     if (sim.getPatch(1)->getLMType(n) == 'G')
@@ -539,7 +543,7 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
       std::cerr <<"\n *** DomainDecomposition::calcGlobalNodeNumbers():"
                 <<" Non-matching number of multipliers "
                 << nLMs << ", expected " << locLMs.size() << std::endl;
-      return false;
+      ok = false;
     }
     glbLMs.resize(nLMs);
     adm.receive(glbLMs, adm.getProcId()-1);
@@ -565,14 +569,17 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
 
     int nRecv;
     adm.receive(nRecv, getPatchOwner(it.master));
-    if (nRecv =! lNodes.size()) {
+    if (nRecv != static_cast<int>(lNodes.size())) {
       std::cerr <<"\n *** DomainDecomposition::calcGlobalNodeNumbers(): "
                 <<" Topology error, boundary size "
                 << nRecv << ", expected " << lNodes.size() << std::endl;
-      return false;
+      ok = false;
     }
-    IntVec glbNodes(lNodes.size());
+    IntVec glbNodes(nRecv);
     adm.receive(glbNodes, getPatchOwner(it.master));
+    if (nRecv != static_cast<int>(lNodes.size()))
+      continue;
+
     size_t ofs = 0;
     for (size_t b = 1; b <= sim.getPatch(sidx)->getNoBasis(); ++b) {
       if (cbasis.empty() || cbasis.find(b) != cbasis.end()) {
@@ -590,7 +597,7 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
     }
   }
   // add multiplier remappings
-  for (size_t i = 0; i < locLMs.size() && adm.getProcId() > 0; ++i)
+  for (size_t i = 0; i < locLMs.size() && adm.getProcId() > 0 && ok; ++i)
     old2new[MLGN[sim.getPatch(1)->getNodeID(locLMs[i])-1]] = glbLMs[i];
 
   // remap ghost nodes
@@ -634,6 +641,9 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
     adm.send(int(glbNodes.size()), getPatchOwner(it.slave));
     adm.send(glbNodes, getPatchOwner(it.slave));
   }
+
+  if (!ok)
+    return false;
 #endif
 
   return true;
@@ -714,6 +724,9 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
 
   IFEM::cout << "\tEstablishing global equation numbers" << std::endl;
 
+  // A failure does not return at once, as in calcGlobalNodeNumbers()
+  bool ok = true;
+
   IntVec locLMs;
   for (size_t n = 1; n <= sim.getPatch(1)->getNoNodes(); ++n) {
     if (sim.getPatch(1)->getLMType(n) == 'G')
@@ -731,7 +744,7 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
       std::cerr <<"\n *** DomainDecomposition::calcGlobalEqNumbers():"
                 <<" Non-matching number of multipliers "
                 << nLMs << ", expected " << locLMs.size() << std::endl;
-      return false;
+      ok = false;
     }
 
     glbLMs.resize(nLMs);
@@ -770,6 +783,9 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
   size_t n = 0;
   auto blockIt = blkLMs.begin();
   for (const int it : glbLMs) {
+    if (!ok)
+      break;
+
     int seq = sim.getSAM()->getEquation(sim.getPatch(1)->getNodeID(locLMs[n++]), 1);
     int leq = blocks[0].MLGEQ[seq-1];
     old2new[0][leq] = it;
@@ -800,11 +816,13 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
       std::cerr <<"\n *** DomainDecomposition::calcGlobalEqNumbers():"
                 <<" Topology error, number of equations "
                 << nRecv << ", expected " << locEqs.size() << std::endl;
-      return false;
+      ok = false;
     }
 
-    IntVec glbEqs(locEqs.size());
+    IntVec glbEqs(nRecv);
     adm.receive(glbEqs, getPatchOwner(it.master));
+    if (nRecv != static_cast<int>(locEqs.size()))
+      continue;
 
     size_t ofs = 0;
     for (size_t block = 0; block < blocks.size(); ++block) {
@@ -839,7 +857,8 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
                           << "Topology error on process " << adm.getProcId()
                           << ", dof constraint mismatch "
                           << "local: " << leq << " global " << geq << std::endl;
-                return false;
+                ok = false;
+                continue;
               }
 
               if (leq < 1)
@@ -914,6 +933,9 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
     adm.send(int(glbEqs.size()), getPatchOwner(it.slave));
     adm.send(glbEqs, getPatchOwner(it.slave));
   }
+
+  if (!ok)
+    return false;
 #endif
 
   return true;
@@ -1120,6 +1142,7 @@ bool DomainDecomposition::setup (const ProcessAdm& adm, const SIMbase& sim)
     }
 
 #ifdef HAVE_MPI
+    lok = ok;
     MPI_Allreduce(&lok, &ok, 1, MPI_INT, MPI_SUM, *adm.getCommunicator());
 #endif
 

@@ -111,6 +111,22 @@ TEST_CASE("TestDomainDecomposition.Corner2DLR")
 }
 
 
+TEST_CASE("TestDomainDecomposition.NumberingFailure")
+{
+  // The numbering fails on the process of patch 2, the second in the chain
+  // of exchanges. It has to finish them, or the later processes hang, and
+  // all the processes have to fail.
+  const std::string what = GENERATE("node", "eq");
+
+  SECTION(what) {
+    SIM2D sim(1);
+    REQUIRE(sim.read(("src/ASM/Test/refdata/DomainDecomposition_MPI_2D_4_" +
+                      what + "_mismatch.xinp").c_str()));
+    REQUIRE(!sim.preprocess());
+  }
+}
+
+
 TEST_CASE("TestDomainDecomposition.SetupSingleBasis2D")
 {
   const int param = GENERATE(0,1);
