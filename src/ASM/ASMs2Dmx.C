@@ -1230,10 +1230,12 @@ bool ASMs2Dmx::evalSolutionPiola (Matrix& sField, const Vector& locSol,
   {
     for (size_t b = 0; b < nBasis; ++b) {
       splinex[b].resize(gpar[0].size());
+#pragma omp critical
       for (size_t i = 0; i < splinex[b].size(); i++)
         m_basis[b]->computeBasis(gpar[0][i],gpar[1][i],splinex[b][i]);
     }
     splineg.resize(gpar[0].size());
+#pragma omp critical
     for (size_t i = 0; i < splineg.size(); i++)
       geo->computeBasis(gpar[0][i],gpar[1][i],splineg[i]);
   }
