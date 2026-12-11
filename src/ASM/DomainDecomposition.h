@@ -240,7 +240,7 @@ private:
   //! \param sim Simulator with patches and linear solver block information
   //! \param pidx Patch index
   //! \param lidx Boundary index on patch
-  //! \param cbasis If non-empty, bases to connect
+  //! \param cbasis Bases to connect
   //! \param dim Dimension of boundary
   //! \param thick Thickness of connection (subdivisions)
   //! \param orient Orientation of boundary (needed for unstructured)
@@ -249,20 +249,35 @@ private:
                               const std::set<int>& cbasis,
                               int dim, int thick, int orient = 0);
 
-  //! \brief Setup node numbers for all bases on a boundary.
-  //! \param basis Bases to grab nodes for
+  //! \brief Setup node numbers for some bases on a boundary.
+  //! \param bases Bases to grab nodes for
   //! \param lNodes Resulting nodes
-  //! \param cbasis Bases to connect
   //! \param pch Patch to obtain nodes for
   //! \param dim Dimension of boundary to obtain nodes for
   //! \param lidx Local index of boundary to obtain nodes for
   //! \param thick Thickness of connection (subdivisions)
   //! \param orient Orientation of boundary (needed for unstructured)
-  void setupNodeNumbers(int basis, IntVec& lNodes,
-                        std::set<int>& cbasis,
+  void setupNodeNumbers(const std::set<int>& bases, IntVec& lNodes,
                         const ASMbase* pch,
                         int dim, int lidx, int thick, int orient = 0);
 #endif
+
+  //! \brief Returns the bases tied over a ghost connection.
+  //! \param sim Simulator with the integrand
+  //! \param ifc The ghost connection
+  //! \param pch The patch on this process, on either side of the connection
+  //! \details The bases given with the connection, or else the bases which
+  //! are continuous over it, as when patches are connected in serial.
+  static std::set<int> getTiedBases(const SIMbase& sim,
+                                    const ASM::Interface& ifc,
+                                    const ASMbase* pch);
+
+  //! \brief Checks that no ghost connection ties a basis with a sign flip.
+  //! \param sim Simulator with patches
+  //! \details A basis following the parametrization is tied with the
+  //! opposite sign where the two sides run opposite ways. The ghost
+  //! connections only merge equation numbers, which can not express that.
+  bool checkTieSigns(const SIMbase& sim) const;
 
   //! \brief Calculate the global node numbers for given finite element model.
   bool calcGlobalNodeNumbers(const ProcessAdm& adm, const SIMbase& sim);

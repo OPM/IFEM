@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+
+<simulation>
+
+  <!-- A strip of four patches of a compatible pair, one on each process,
+       where the last one is reversed in both parameter directions. !-->
+  <geometry>
+    <partitioning procs="4" nperproc="1"/>
+    <patchfile>src/ASM/Test/refdata/square-4-reversed.g2</patchfile>
+    <raiseorder lowerpatch="1" upperpatch="4" u="1" v="1"/>
+    <refine lowerpatch="1" upperpatch="4" u="1" v="1"/>
+    <topology>
+      <connection master="1" medge="2" slave="2" sedge="1"/>
+      <connection master="2" medge="2" slave="3" sedge="1"/>
+      <connection master="3" medge="2" slave="4" sedge="2" reverse="true"/>
+    </topology>
+  </geometry>
+
+</simulation>

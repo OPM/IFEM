@@ -21,6 +21,7 @@
 #include "Profiler.h"
 #include "SAMpatch.h"
 #include "SIMbase.h"
+#include "IntegrandBase.h"
 #include "Utilities.h"
 #include "Vec3.h"
 #include "IFEM.h"
@@ -34,6 +35,33 @@
 #undef HAVE_MPI
 #define HAVE_MPI OLD_MPI
 #endif
+
+
+namespace {
+
+// Returns true if a basis (1-based) of a patch is shared over the vertex,
+// edge or face of dimension dim and local index lIdx. All patches meeting at
+// a vertex, or along an edge of a volume, share the basis which is continuous
+// over every boundary containing it. A basis tied over only some of them is
+// shared by fewer patches, through the connections of those boundaries.
+
+bool sharedBasis (const ASMbase* pch, int dim, int lIdx, size_t basis)
+{
+  const int ndim = pch->getNoParamDim();
+  if (dim+1 == ndim)
+    return pch->isContinuousOverBoundary(lIdx,basis);
+
+  // The edges of a volume run along u for 1-4, v for 5-8 and w for 9-12,
+  // and lie on the faces with the other two through directions
+  const int along = dim == 1 ? (lIdx-1)/4 + 1 : 0;
+  for (int face = 1; face <= 2*ndim; ++face)
+    if ((face+1)/2 != along && !pch->isContinuousOverBoundary(face,basis))
+      return false;
+
+  return true;
+}
+
+}
 
 
 DomainDecomposition::
@@ -454,9 +482,65 @@ DomainDecomposition::calcSubdomains3D (size_t nel1, size_t nel2, size_t nel3,
 }
 
 
+std::set<int> DomainDecomposition::getTiedBases (const SIMbase& sim,
+                                                const ASM::Interface& ifc,
+                                                const ASMbase* pch)
+{
+  if (ifc.basis != 0)
+    return utl::getDigits(ifc.basis);
+
+  // The same rule as SIM2D::connectPatches() and SIM3D::connectPatches(),
+  // evaluated with the slave index on both sides so that they agree
+  std::set<int> bases;
+  const IntegrandBase* problem = sim.getProblem();
+  for (size_t b = 1; b <= pch->getNoBasis(); ++b)
+    if (sharedBasis(pch, ifc.dim, ifc.sidx, b) ||
+        (problem && problem->needsTiedBasis(b)))
+      bases.insert(b);
+
+  return bases;
+}
+
+
+bool DomainDecomposition::checkTieSigns (const SIMbase& sim) const
+{
+  for (const ASM::Interface& it : ghostConnections) {
+    int pidx = sim.getLocalPatchIndex(it.slave);
+    if (pidx < 1)
+      pidx = sim.getLocalPatchIndex(it.master);
+    if (pidx < 1)
+      continue;
+
+    const ASMbase* pch = sim.getPatch(pidx);
+    for (int b : getTiedBases(sim, it, pch)) {
+      if (!pch->dofsFollowParametrization(b))
+        continue;
+
+      bool flip = it.orient != 0; // a reversed edge
+      if (it.dim == 2 && pch->getNoParamDim() == 3) {
+        const int paired = ASMbase::pairedDirection(it.sidx, it.midx,
+                                                    it.orient, b);
+        flip = paired != b;
+      }
+      if (flip) {
+        std::cerr <<"\n *** DomainDecomposition::setup: Basis "<< b
+                  <<" of P"<< it.slave <<" is tied to P"<< it.master
+                  <<" with the opposite sign, or to another parameter,"
+                  <<" which the patch-wise partitioning can not express."
+                  <<"\n     Use graph partitioning, or orient the"
+                  <<" patches alike."<< std::endl;
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+
 #ifdef HAVE_MPI
-void DomainDecomposition::setupNodeNumbers (int basis, IntVec& lNodes,
-                                            std::set<int>& cbasis,
+void DomainDecomposition::setupNodeNumbers (const std::set<int>& bases,
+                                            IntVec& lNodes,
                                             const ASMbase* pch,
                                             int dim, int lidx,
                                             int thick, int orient)
@@ -464,18 +548,9 @@ void DomainDecomposition::setupNodeNumbers (int basis, IntVec& lNodes,
   if (!pch)
     return;
 
-  if (basis != 0) // specified base
-    cbasis = utl::getDigits(basis);
-  else if (dim == 0 || (dim == 1 && pch->getNoSpaceDim() == 3))
-    // need to expand to all bases for corners and edges
-    for (size_t b = 1; b <= pch->getNoBasis(); ++b)
-      cbasis.insert(b);
-  else // directly add nodes, cbasis remains empty
-    pch->getBoundaryNodes(lidx, lNodes, 0, thick, orient);
-
   const ASM2D* pch2D = dynamic_cast<const ASM2D*>(pch);
   const ASM3D* pch3D = dynamic_cast<const ASM3D*>(pch);
-  for (const int& it2 : cbasis)
+  for (const int& it2 : bases)
     if (dim == 0) {
       int node = 0;
       if (pch2D)
@@ -561,10 +636,10 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
     if (sidx < 1)
       continue;
 
-    std::set<int> cbasis;
+    const std::set<int> cbasis = getTiedBases(sim, it, sim.getPatch(sidx));
     IntVec lNodes;
 
-    setupNodeNumbers(it.basis, lNodes, cbasis, sim.getPatch(sidx),
+    setupNodeNumbers(cbasis, lNodes, sim.getPatch(sidx),
                      it.dim, it.sidx, it.thick);
 
     int nRecv;
@@ -582,7 +657,7 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
 
     size_t ofs = 0;
     for (size_t b = 1; b <= sim.getPatch(sidx)->getNoBasis(); ++b) {
-      if (cbasis.empty() || cbasis.find(b) != cbasis.end()) {
+      if (cbasis.find(b) != cbasis.end()) {
         OrientIterator iter(sim.getPatch(sidx),
                             it.orient, it.sidx, b, it.dim);
         auto it_n = iter.begin();
@@ -630,10 +705,9 @@ bool DomainDecomposition::calcGlobalNodeNumbers (const ProcessAdm& adm,
     if (midx < 1)
       continue;
 
-    std::set<int> cbasis;
     IntVec glbNodes;
-    setupNodeNumbers(it.basis, glbNodes, cbasis, sim.getPatch(midx),
-                     it.dim, it.midx, it.thick, it.orient);
+    setupNodeNumbers(getTiedBases(sim, it, sim.getPatch(midx)), glbNodes,
+                     sim.getPatch(midx), it.dim, it.midx, it.thick, it.orient);
 
     for (size_t i = 0; i < glbNodes.size(); ++i)
       glbNodes[i] = MLGN[glbNodes[i]-1];
@@ -669,14 +743,12 @@ DomainDecomposition::setupEquationNumbers (const SIMbase& sim,
       bases = utl::getDigits(sim.getSolParams()->getBlock(block-1).basis);
 
     for (const int& basis : bases) {
-      if (!cbasis.empty() && cbasis.find(basis) == cbasis.end())
+      if (cbasis.find(basis) == cbasis.end())
         continue;
 
-      if (lNodes[basis-1].empty()) {
-        IntSet dummy;
-        setupNodeNumbers(basis, lNodes[basis-1], dummy, sim.getPatch(pidx),
+      if (lNodes[basis-1].empty())
+        setupNodeNumbers({basis}, lNodes[basis-1], sim.getPatch(pidx),
                          dim, lidx, thick, orient);
-      }
 
       std::set<int> components;
       if (block == 0 || sim.getSolParams()->getBlock(block-1).comps == 0) {
@@ -803,10 +875,7 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
     if (sidx < 1)
       continue;
 
-    std::set<int> cbasis;
-    if (it.basis != 0)
-      cbasis = utl::getDigits(it.basis);
-
+    const std::set<int> cbasis = getTiedBases(sim, it, sim.getPatch(sidx));
     IntVec locEqs = setupEquationNumbers(sim, sidx, it.sidx,
                                          cbasis, it.dim, it.thick);
 
@@ -834,7 +903,7 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
         bases = utl::getDigits(sim.getSolParams()->getBlock(block-1).basis);
 
       for (const int& basis : bases) {
-        if (!cbasis.empty() && cbasis.find(basis) == cbasis.end())
+        if (cbasis.find(basis) == cbasis.end())
           continue;
 
         std::set<int> components;
@@ -924,10 +993,7 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
     if (midx < 1)
       continue;
 
-    std::set<int> cbasis;
-    if (it.basis != 0)
-      cbasis = utl::getDigits(it.basis);
-
+    const std::set<int> cbasis = getTiedBases(sim, it, sim.getPatch(midx));
     IntVec glbEqs = setupEquationNumbers(sim, midx, it.midx,
                                          cbasis, it.dim, it.thick, it.orient);
     adm.send(int(glbEqs.size()), getPatchOwner(it.slave));
@@ -1053,11 +1119,16 @@ bool DomainDecomposition::sanityCheckCorners (const SIMbase& sim)
                                       (c == 2 || c == 3 || c == 6 || c == 7) ? 1 : -1,
                                                                      c >= 4  ? 1 : -1, b);
 
+            // a basis which is not shared by all the patches meeting at
+            // the vertex is flagged by a negative index, and not checked
+            const IntegrandBase* problem = sim.getProblem();
+            const bool tied = sharedBasis(sim.getPatch(pIdx),0,c+1,b) ||
+                              (problem && problem->needsTiedBasis(b));
             Vec3 pos = sim.getPatch(pIdx)->getCoord(node);
             loc_data.push_back(pos[0]);
             loc_data.push_back(pos[1]);
             loc_data.push_back(pos[2]);
-            loc_data.push_back(b);
+            loc_data.push_back(tied ? b : -static_cast<double>(b));
             loc_data.push_back(adm.dd.getMLGN()[sim.getPatch(pIdx)->getNodeID(node)-1]);
           }
         }
@@ -1080,7 +1151,8 @@ bool DomainDecomposition::sanityCheckCorners (const SIMbase& sim)
     auto fail = std::find_if(corners.begin(), corners.end(),
                             [c](const std::array<double,5>& C)
                             {
-                              return std::fabs(C[0]-c[0]) < 1e-6 &&
+                              return c[3] > 0.0 &&
+                                     std::fabs(C[0]-c[0]) < 1e-6 &&
                                      std::fabs(C[1]-c[1]) < 1e-6 &&
                                      std::fabs(C[2]-c[2]) < 1e-6 &&
                                     (int)c[3] == (int)C[3] &&
@@ -1130,6 +1202,16 @@ bool DomainDecomposition::setup (const ProcessAdm& adm, const SIMbase& sim)
   int lok = ok;
 #endif
   if (myElms.empty()) {
+    // All processes have to give up together, or the others hang
+    int tiesOk = this->checkTieSigns(sim);
+#ifdef HAVE_MPI
+    if (adm.isParallel())
+      MPI_Allreduce(MPI_IN_PLACE, &tiesOk, 1, MPI_INT, MPI_MIN,
+                    *adm.getCommunicator());
+#endif
+    if (!tiesOk)
+      return false;
+
     // Establish global node numbers
     if (!calcGlobalNodeNumbers(adm, sim))
       ok = 0;
