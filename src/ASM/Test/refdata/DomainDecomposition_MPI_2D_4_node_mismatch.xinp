@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+
+<simulation>
+
+  <!-- Patch 2 is refined once more along the edge it shares with
+       patch 1, such that the numbering fails on its process only !-->
+  <geometry>
+    <partitioning procs="4" nperproc="1"/>
+    <patchfile>src/ASM/Test/refdata/square-4-orient0.g2</patchfile>
+    <refine lowerpatch="1" upperpatch="4" u="1" v="1"/>
+    <refine patch="2" u="1"/>
+    <topology>
+      <connection master="1" medge="4" slave="2" sedge="3"/>
+      <connection master="1" medge="2" slave="3" sedge="1"/>
+      <connection master="2" medge="2" slave="4" sedge="1"/>
+      <connection master="3" medge="4" slave="4" sedge="3"/>
+    </topology>
+  </geometry>
+
+</simulation>

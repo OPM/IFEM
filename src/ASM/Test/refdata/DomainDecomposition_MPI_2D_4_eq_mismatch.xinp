@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+
+<simulation>
+
+  <!-- Patch 2 is constrained on the edge it shares with patch 1, but
+       patch 1 is not, such that the numbering fails on the process of
+       patch 2, and on that of patch 4 sharing a constrained corner !-->
+  <geometry>
+    <partitioning procs="4" nperproc="1"/>
+    <patchfile>src/ASM/Test/refdata/square-4-orient0.g2</patchfile>
+    <refine lowerpatch="1" upperpatch="4" u="1" v="1"/>
+    <topology>
+      <connection master="1" medge="4" slave="2" sedge="3"/>
+      <connection master="1" medge="2" slave="3" sedge="1"/>
+      <connection master="2" medge="2" slave="4" sedge="1"/>
+      <connection master="3" medge="4" slave="4" sedge="3"/>
+    </topology>
+    <topologysets>
+      <set name="dir" type="edge">
+        <item patch="2">3</item>
+      </set>
+    </topologysets>
+  </geometry>
+
+  <boundaryconditions>
+    <dirichlet set="dir" comp="1"/>
+  </boundaryconditions>
+
+</simulation>
