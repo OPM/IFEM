@@ -23,9 +23,12 @@
 #include "Functions.h"
 #include "Utilities.h"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iomanip>
+#include <map>
 #include <numeric>
+#include <set>
 
 
 //! This quantity is used to scale the characteristic element sizes which are
@@ -1212,6 +1215,74 @@ void ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
       pch->mpcs.insert(uniqueMPC.begin(),uniqueMPC.end());
     }
   }
+
+  // Two-point constraints tying DOFs around a loop of patches
+  // may close the loop such that a slave ends up as a
+  // master of its own master.
+  using DOFkey = std::pair<int,int>;
+  std::map<DOFkey,std::pair<DOFkey,double>> parent;
+  std::function<std::pair<DOFkey,double>(const DOFkey&)> root =
+    [&parent,&root](const DOFkey& key) -> std::pair<DOFkey,double>
+  {
+    auto it = parent.find(key);
+    if (it == parent.end() || it->second.first == key)
+      return { key, 1.0 };
+
+    const std::pair<DOFkey,double> r = root(it->second.first);
+    it->second = { r.first, r.second*it->second.second };
+    return it->second;
+  };
+
+  std::vector<MPC*> redundant;
+  std::set<DOFkey> vanished;
+  for (MPC* mpc : allMPCs)
+    if (mpc->getNoMaster() == 1 && mpc->getSlave().coeff == 0.0 &&
+        mpc->getMaster(0).coeff != 0.0)
+    {
+      const MPC::DOF& slv = mpc->getSlave();
+      const MPC::DOF& mst = mpc->getMaster(0);
+      const std::pair<DOFkey,double> rs = root({slv.node,slv.dof});
+      const std::pair<DOFkey,double> rm = root({mst.node,mst.dof});
+      if (rs.first != rm.first) // slave = coeff*master, root to root
+        parent[rs.first] = { rm.first, mst.coeff*rm.second/rs.second };
+      else
+      {
+        if (std::fabs(rs.second - mst.coeff*rm.second) > 1.0e-12)
+        {
+          // The constraint and the others relate the two DOFs by different
+          // factors, so the only value satisfying both is zero. Dropping it
+          // as redundant would leave the whole class free instead.
+          std::cerr <<" *** ASMbase::mergeAndGetAllMPCs: Constraint "<< *mpc
+                    <<"     contradicts the other constraints; the degrees of"
+                    <<" freedom it relates are fixed."<< std::endl;
+          vanished.insert(rs.first);
+        }
+        redundant.push_back(mpc);
+      }
+    }
+
+  for (MPC* mpc : redundant)
+  {
+#if SP_DEBUG > 1
+    std::cout <<"Deleted redundant constraint "<< *mpc;
+#endif
+    allMPCs.erase(mpc);
+    for (ASMbase* pch : model)
+      if (pch->mpcs.erase(mpc) > 0)
+        pch->dCode.erase(mpc);
+    delete mpc;
+    ndeleted++;
+  }
+
+  // Fixing the root of a contradictory class takes the rest of it to zero
+  // as well, the constraints relating them to it having survived
+  for (const DOFkey& dof : vanished)
+    for (ASMbase* pch : model)
+      if (size_t inod = pch->getNodeIndex(dof.first); inod > 0)
+      {
+        pch->fix(inod,dof.second);
+        break;
+      }
 
   if (nmerged > 0)
     IFEM::cout <<"Merged "<< nmerged <<" MPC equations."<< std::endl;

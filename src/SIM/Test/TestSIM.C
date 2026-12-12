@@ -14,15 +14,69 @@
 #include "SIM1D.h"
 #include "SIM2D.h"
 #include "SIM3D.h"
+#include "ASM3D.h"
+#include "ASMbase.h"
 #include "ASMmxBase.h"
 #include "IntegrandBase.h"
+#include "Vec3Oper.h"
 
 #include "Catch2Support.h"
 
 #include <array>
+#include <cmath>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <numeric>
+#include <string>
+
+
+namespace {
+
+// Sets the type of mixed spaces, and restores the old one on exit
+class MixedTypeScope
+{
+public:
+  explicit MixedTypeScope(ASMmxBase::MixedType type)
+    : oldType(ASMmxBase::Type), oldItgBasis(ASMmxBase::itgBasis)
+  {
+    ASMmxBase::Type = type;
+  }
+
+  ~MixedTypeScope()
+  {
+    ASMmxBase::Type = oldType;
+    ASMmxBase::itgBasis = oldItgBasis;
+  }
+
+private:
+  ASMmxBase::MixedType oldType;
+  char oldItgBasis;
+};
+
+
+// An integrand asking for the Piola mapping only
+class PiolaIntegrand : public IntegrandBase
+{
+public:
+  explicit PiolaIntegrand(int dim) : IntegrandBase(dim) {}
+
+  int getIntegrandType() const override { return Integrand::PIOLA_MAPPING; }
+};
+
+
+// A simulator whose patches are Piola mapped
+class PiolaSIM3D : public SIM3D
+{
+public:
+  PiolaSIM3D() : SIM3D(std::vector<unsigned char>{1,1,1,1})
+  {
+    myProblem = new PiolaIntegrand(3);
+  }
+};
+
+}
 
 
 template<class Dim> class TestProjectSIM : public Dim
@@ -749,5 +803,136 @@ TEST_CASE("TestSIM3D.ElmConnectivities")
         REQUIRE(neighs[e][n] == r[e][n]);
       }
     }
+  }
+}
+
+
+TEST_CASE("TestSIM3D.CompatibleTies")
+{
+  // Eight axis-aligned patches meeting in all the orientations, the faces
+  // turned among them. The DOFs of a Piola mapped basis belong to the
+  // parameter of the basis, which runs along some axis, either way, on each
+  // patch. Two nodes in the same position whose DOFs belong to the same
+  // axis are tied over a face the component along that axis is continuous
+  // over, whichever basis each is on, and with the sign of the product of
+  // the directions their parameters run in.
+  const ASMmxBase::MixedType type = GENERATE(ASMmxBase::DIV_COMPATIBLE,
+                                             ASMmxBase::CURL_COMPATIBLE);
+  const bool div = type == ASMmxBase::DIV_COMPATIBLE;
+  // The geometries with no faces turned
+  const int orient = GENERATE(0, 1, 2, 3, 16);
+  const ASM::Discretization disc = GENERATE(ASM::Spline
+#ifdef HAS_LRSPLINE
+                                            , ASM::LRSpline
+#endif
+                                            );
+
+  SECTION(std::string(div ? "Div" : "Curl") + " orient " +
+          std::to_string(orient) + (disc == ASM::Spline ? "" : " LR")) {
+    MixedTypeScope scope(type);
+    PiolaSIM3D sim;
+    sim.opt.discretization = disc;
+
+    // The geometry of the eight cubes, with the order raised before refining
+    std::ifstream in("src/ASM/Test/refdata/DomainDecomposition_MPI_3D_4_orient" +
+                     std::to_string(orient) + ".xinp");
+    std::string xml((std::istreambuf_iterator<char>(in)),
+                    std::istreambuf_iterator<char>());
+    const size_t start = xml.find("<geometry>");
+    const size_t end = xml.find("</geometry>");
+    REQUIRE(start != std::string::npos);
+    REQUIRE(end != std::string::npos);
+    xml = xml.substr(start, end+11-start);
+    // Faces with their two parameters swapped, which pair a tangential
+    // basis on one side with the other on the other side
+    bool turned = false;
+    for (char o = '4'; o <= '7'; ++o)
+      turned |= xml.find(std::string("orient=\"") + o + "\"") != std::string::npos;
+    xml.insert(xml.find("<refine"), "<raiseorder lowerpatch=\"1\" "
+               "upperpatch=\"8\" u=\"1\" v=\"1\" w=\"1\"/>");
+    REQUIRE(sim.loadXML(xml.c_str()));
+    REQUIRE(sim.preprocess());
+    const SAM* sam = sim.getSAM();
+
+    // Each node of the vector bases by position, centre of its patch, axis
+    // and direction of its DOF, and the free equation and sign the DOF
+    // resolves to
+    struct Node { Vec3 X, centre; int basis, axis, dir, eq, sign; };
+    std::vector<Node> nodes;
+    IntVec meq;
+    RealArray coef;
+    for (int p = 1; p <= sim.getNoPatches(); ++p) {
+      const ASMbase* pch = sim.getPatch(p);
+      const ASM3D* pch3 = dynamic_cast<const ASM3D*>(pch);
+      REQUIRE(pch3);
+      Vec3 centre;
+      for (size_t n = 1; n <= pch->getNoNodes(); ++n)
+        centre += pch->getCoord(n);
+      centre /= pch->getNoNodes();
+
+      size_t inod = 1;
+      for (int b = 1; b <= static_cast<int>(pch->getNoBasis()); ++b) {
+        // The axis the parameter of the basis runs along, and which way
+        const Vec3 X0 = pch->getCoord(pch3->getCorner(-1,-1,-1,b));
+        const Vec3 d = pch->getCoord(pch3->getCorner(b == 1 ? 1 : -1,
+                                                     b == 2 ? 1 : -1,
+                                                     b == 3 ? 1 : -1, b)) - X0;
+        int axis = 1;
+        for (int k = 2; k <= 3; ++k)
+          if (std::fabs(d[k-1]) > std::fabs(d[axis-1]))
+            axis = k;
+        const int dir = d[axis-1] > 0.0 ? 1 : -1;
+
+        for (size_t n = 0; n < pch->getNoNodes(b); ++n, ++inod) {
+          if (b > 3)
+            continue;
+
+          // The equation of the DOF, negative for a constrained one
+          const int idof = sam->getNodeDOFs(pch->getNodeID(inod)).first;
+          REQUIRE(idof > 0);
+          int eq = sam->getMEQN()[idof-1];
+          int sign = 1;
+          if (eq < 0) { // a slave of a constraint with a single master
+            sam->getConstraint(-eq,meq,coef);
+            REQUIRE(meq.size() == 1);
+            REQUIRE(std::fabs(std::fabs(coef.front())-1.0) < 1.0e-12);
+            eq = meq.front();
+            sign = coef.front() > 0.0 ? 1 : -1;
+          }
+          REQUIRE(eq > 0);
+          nodes.push_back({pch->getCoord(inod), centre, b, axis, dir, eq, sign});
+        }
+      }
+    }
+
+    size_t nshared = 0, nturned = 0;
+    for (size_t i = 0; i < nodes.size(); ++i)
+      for (size_t j = i+1; j < nodes.size(); ++j) {
+        const Node& a = nodes[i];
+        const Node& b = nodes[j];
+        if (a.axis != b.axis || !a.X.equal(b.X,1.0e-8))
+          continue;
+
+        // Patches meeting over a face differ in the centre along one axis,
+        // the one through the face. The component along it is continuous
+        // over it for an H(div) pair, the others for an H(curl) pair.
+        int ndiff = 0, through = 0;
+        for (int k = 1; k <= 3; ++k)
+          if (std::fabs(a.centre[k-1]-b.centre[k-1]) > 1.0e-8)
+            ++ndiff, through = k;
+        if (ndiff != 1 || (div ? a.axis != through : a.axis == through))
+          continue;
+
+        INFO("Axis " << a.axis << " at " << a.X);
+        REQUIRE(a.eq == b.eq);
+        REQUIRE(a.sign*b.sign == a.dir*b.dir);
+        ++nshared;
+        nturned += a.basis != b.basis;
+      }
+
+    // Some nodes have to be shared, or the test checks nothing
+    REQUIRE(nshared > 0);
+    if (turned && !div)
+      REQUIRE(nturned > 0);
   }
 }
