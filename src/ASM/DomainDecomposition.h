@@ -176,6 +176,8 @@ public:
   int getGlobalEq(int lEq, size_t idx=0) const;
 
   //! \brief Obtain local-to-global equation mapping.
+  //! \details This is the map as it is stored. Use getGlobalEq to look up
+  //! the global equation of a local one.
   const IntVec& getMLGEQ(size_t idx = 0) const
   { return blocks[idx].MLGEQ; }
 

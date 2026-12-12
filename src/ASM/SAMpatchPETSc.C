@@ -186,9 +186,10 @@ bool SAMpatchPETSc::expandSolution (const SystemVector& solVec,
 #ifdef HAVE_MPI
   if (adm.isParallel()) {
     if (!glob2LocEq && !adm.dd.isPartitioned()) {
-      IntVec mlgeq(adm.dd.getMLGEQ());
-      for (int& ieq : mlgeq) --ieq;
-      ISCreateGeneral(*adm.getCommunicator(),adm.dd.getMLGEQ().size(),
+      IntVec mlgeq(adm.dd.getMLGEQ().size());
+      for (size_t i = 0; i < mlgeq.size(); i++)
+        mlgeq[i] = adm.dd.getGlobalEq(i+1) - 1;
+      ISCreateGeneral(*adm.getCommunicator(),mlgeq.size(),
                       mlgeq.data(), PETSC_COPY_VALUES, &glob2LocEq);
     }
 

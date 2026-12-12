@@ -774,9 +774,9 @@ DomainDecomposition::setupEquationNumbers (const SIMbase& sim,
           int eq = sim.getSAM()->getEquation(node, dof);
           if (eq > 0) {
             if (block == 0)
-              result.push_back(blocks[block].MLGEQ[eq-1]);
+              result.push_back(this->getGlobalEq(eq));
             else
-              result.push_back(blocks[block].MLGEQ[blocks[block].G2LEQ[eq]-1]);
+              result.push_back(this->getGlobalEq(blocks[block].G2LEQ[eq], block));
           } else
             result.push_back(0);
         }
@@ -870,11 +870,11 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
       break;
 
     int seq = sim.getSAM()->getEquation(sim.getPatch(1)->getNodeID(locLMs[n++]), 1);
-    int leq = blocks[0].MLGEQ[seq-1];
+    int leq = this->getGlobalEq(seq);
     old2new[0][leq] = it;
     o2nu[0][leq-nEqs[0]-1] = true;
     if (blocks.size() > 2 && !blkLMs.empty()) {
-      int lleq = blocks[2].MLGEQ[blocks[2].G2LEQ[seq]-1];
+      int lleq = this->getGlobalEq(blocks[2].G2LEQ[seq], 2);
       old2new[2][lleq] = *blockIt;
       o2nu[2][lleq-nEqs[2]-1] = true;
       ++blockIt;
@@ -984,7 +984,7 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
       // TODO: > 1 dof for multipliers
       int eq = sim.getSAM()->getEquation(sim.getPatch(1)->getNodeID(node), 1);
       if (eq > 0)
-        LM.push_back(blocks[0].MLGEQ[eq-1]), ++nMult;
+        LM.push_back(this->getGlobalEq(eq)), ++nMult;
     }
 
     adm.send((int)LM.size(), adm.getProcId()+1);
@@ -994,7 +994,7 @@ bool DomainDecomposition::calcGlobalEqNumbers (const ProcessAdm& adm,
     LM.clear();
     if (blocks.size() > 1) {
       for (size_t i = 0; i < nMult; ++i)
-        LM.push_back(blocks[2].MLGEQ[blocks[2].MLGEQ.size()-nMult+i]);
+        LM.push_back(this->getGlobalEq(blocks[2].MLGEQ.size()-nMult+i+1, 2));
       adm.send(LM, adm.getProcId()+1);
     }
   }
