@@ -46,12 +46,16 @@ public:
     //! \param lIdx Index of boundary on slave
     //! \param basis Basis to use for boundary on slave
     //! \param dim Dimension to iterate over
+    //! \details Gives the index on the master boundary of each node on the
+    //! slave boundary, in the order of the slave.
     OrientIterator(const ASMbase* pch, int orient, int lIdx, int basis, int dim = 2);
 
     //! \brief Constructor for elements.
     //! \param pch Slave patch
     //! \param orient Orientation of boundary on slave
     //! \param lIdx Index of boundary on slave
+    //! \details Gives the index on the slave boundary of each element on the
+    //! master boundary, in the order of the master.
     OrientIterator(const ASMbase* pch, int orient, int lIdx);
 
     //! \brief Obtain start of node numbers.

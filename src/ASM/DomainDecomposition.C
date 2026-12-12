@@ -123,10 +123,12 @@ OrientIterator::OrientIterator (const ASMbase* pch,
                                             PAIR((dim2-n-1)*dim1,     1),  // 6 7 8 3 4 5 0 1 2
                                             PAIR((n+1)*dim1-1,       -1),  // 2 1 0 5 4 3 8 7 6
                                             PAIR(dim1*dim2-n*dim1-1, -1),  // 8 7 6 5 4 3 2 1 0
-                                            PAIR(n,                dim1),  // 0 3 6 1 4 7 2 5 8
-                                            PAIR(dim2-n-1,         dim1),  // 2 5 8 1 4 7 0 3 6
-                                            PAIR((dim2-1)*dim1+n, -dim1),  // 6 3 0 7 4 1 8 5 2
-                                            PAIR(dim2*dim1-n-1,   -dim1)}; // 8 5 2 7 4 1 6 3 0
+                                            // The neighbour runs along
+                                            // our second direction first
+                                            PAIR(n,                dim2),  // 0 3 6 1 4 7 2 5 8
+                                            PAIR(dim2-n-1,         dim2),  // 2 5 8 1 4 7 0 3 6
+                                            PAIR((dim1-1)*dim2+n, -dim2),  // 6 3 0 7 4 1 8 5 2
+                                            PAIR(dim2*dim1-n-1,   -dim2)}; // 8 5 2 7 4 1 6 3 0
 #undef PAIR
 
     auto it = nodes.begin();
@@ -182,10 +184,12 @@ OrientIterator::OrientIterator (const ASMbase* pch, int orient, int lIdx)
                                             PAIR((dim2-n-1)*dim1,     1),  // 6 7 8 3 4 5 0 1 2
                                             PAIR((n+1)*dim1-1,       -1),  // 2 1 0 5 4 3 8 7 6
                                             PAIR(dim1*dim2-n*dim1-1, -1),  // 8 7 6 5 4 3 2 1 0
-                                            PAIR(n,                dim1),  // 0 3 6 1 4 7 2 5 8
-                                            PAIR(dim2-n-1,         dim1),  // 2 5 8 1 4 7 0 3 6
-                                            PAIR((dim2-1)*dim1+n, -dim1),  // 6 3 0 7 4 1 8 5 2
-                                            PAIR(dim2*dim1-n-1,   -dim1)}; // 8 5 2 7 4 1 6 3 0
+                                            // The neighbour runs along
+                                            // our second direction first
+                                            PAIR(n,                dim2),  // 0 3 6 1 4 7 2 5 8
+                                            PAIR(dim2-n-1,         dim2),  // 2 5 8 1 4 7 0 3 6
+                                            PAIR((dim1-1)*dim2+n, -dim2),  // 6 3 0 7 4 1 8 5 2
+                                            PAIR(dim2*dim1-n-1,   -dim2)}; // 8 5 2 7 4 1 6 3 0
 #undef PAIR
 
     auto it = nodes.begin();
@@ -194,6 +198,13 @@ OrientIterator::OrientIterator (const ASMbase* pch, int orient, int lIdx)
       for (int i = 0; i < dim1; ++i, ++it, order.first += order.second)
         *it = order.first;
     }
+
+    // The elements are visited in the order of the master, so this is the
+    // inverse of the order above, which differs where the face is turned
+    IntVec slave(nodes.size());
+    for (size_t i = 0; i < nodes.size(); ++i)
+      slave[nodes[i]] = i;
+    nodes.swap(slave);
   } else {
     if (lIdx == 1 || lIdx == 2)
       nodes.resize(n2);
