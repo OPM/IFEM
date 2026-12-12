@@ -10,6 +10,7 @@
 //!
 //==============================================================================
 
+#include "ASMCube.h"
 #include "DomainDecomposition.h"
 #include "SAM.h"
 #include "SIM2D.h"
@@ -17,6 +18,7 @@
 #include "Catch2Support.h"
 
 #include <array>
+#include <utility>
 #include <vector>
 
 
@@ -200,4 +202,57 @@ TEST_CASE("TestDomainDecomposition.Setup")
 
   REQUIRE(dd.getMLGEQ().empty());
   REQUIRE(dd.getMLGN().empty());
+}
+
+
+TEST_CASE("TestDomainDecomposition.OrientIterator")
+{
+  const int orient = GENERATE(range(0,8));
+  CAPTURE(orient);
+
+  // Face 1 has sides of different lengths, 3 by 2 elements and 4 by 3 nodes
+  ASMbase::resetNumbering();
+  ASMCube pch;
+  REQUIRE(pch.uniformRefine(1,2));
+  REQUIRE(pch.uniformRefine(2,1));
+  REQUIRE(pch.generateFEMTopology());
+
+  // The master index meeting each slave index of a face of m1 by m2 nodes or
+  // elements, as in ASMs3D::connectBasis(), and the other way around
+  auto&& pairs = [orient](int m1, int m2)
+  {
+    int n1 = m1, n2 = m2;
+    if (orient > 3)
+      std::swap(n1,n2);
+
+    std::pair<std::vector<int>,std::vector<int>> ref;
+    ref.first.resize(m1*m2);
+    ref.second.resize(m1*m2);
+    for (int j = 0; j < n2; ++j)
+      for (int i = 0; i < n1; ++i) {
+        int k = 0, l = 0;
+        switch (orient) {
+        case 0: k =    i  ; l =    j  ; break;
+        case 1: k =    i  ; l = n2-j-1; break;
+        case 2: k = n1-i-1; l =    j  ; break;
+        case 3: k = n1-i-1; l = n2-j-1; break;
+        case 4: k =    j  ; l =    i  ; break;
+        case 5: k =    j  ; l = m2-i-1; break;
+        case 6: k = m1-j-1; l =    i  ; break;
+        case 7: k = m1-j-1; l = m2-i-1; break;
+        }
+        ref.first[l*m1+k] = i + j*n1;
+        ref.second[i + j*n1] = l*m1+k;
+      }
+
+    return ref;
+  };
+
+  // The nodes are visited in the order of the slave
+  DomainDecomposition::OrientIterator nit(&pch,orient,1,1);
+  REQUIRE(std::vector<int>(nit.begin(),nit.end()) == pairs(4,3).first);
+
+  // The elements are visited in the order of the master
+  DomainDecomposition::OrientIterator eit(&pch,orient,1);
+  REQUIRE(std::vector<int>(eit.begin(),eit.end()) == pairs(3,2).second);
 }
