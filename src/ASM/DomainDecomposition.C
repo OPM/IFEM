@@ -1026,7 +1026,7 @@ bool DomainDecomposition::calcGlobalEqNumbersPart (const ProcessAdm& adm,
 #ifdef HAVE_MPI
   for (size_t b = 0; b < blocks.size(); ++b) {
     blocks[b].MLGEQ.clear();
-    blocks[b].MLGEQ.resize(cb.getNoEquations(), -1);
+    blocks[b].MLGEQ.resize(cb.getNoEquations(), 0); // zero is not numbered
 
     blocks[b].minEq = 1;
     blocks[b].maxEq = 0;
@@ -1047,7 +1047,7 @@ bool DomainDecomposition::calcGlobalEqNumbersPart (const ProcessAdm& adm,
         int beq = eq;
         if (b > 0 && blocks[b].localEqs.find(eq) == blocks[b].localEqs.end())
           beq = 0;
-        if (beq > 0 && blocks[b].MLGEQ[beq-1] == -1)
+        if (beq > 0 && blocks[b].MLGEQ[beq-1] == 0)
           blocks[b].MLGEQ[beq-1] = ++blocks[b].maxEq;
       }
     }
@@ -1065,7 +1065,7 @@ bool DomainDecomposition::calcGlobalEqNumbersPart (const ProcessAdm& adm,
               adm.getNoProcs()-1, *adm.getCommunicator());
   }
   for (size_t i = 0; i < blocks[0].MLGEQ.size(); ++i)
-    if (blocks[0].MLGEQ[i] != -1)
+    if (blocks[0].MLGEQ[i] != 0)
       blocks[0].G2LEQ[blocks[0].MLGEQ[i]] = i+1;
 #endif
 

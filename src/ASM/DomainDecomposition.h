@@ -307,7 +307,7 @@ private:
   struct BlockInfo {
     int basis;      //!< Bases for block
     int components; //!< Components in block
-    IntVec MLGEQ; //!< Process-local-to-global equation numbers for block.
+    IntVec MLGEQ; //!< Process-local-to-global equation numbers for block, zero if none
     int minEq; //!< First equation we own in block.
     int maxEq; //!< Last equation we own in block.
     int nGlbEqs; //!< Total matrix size
