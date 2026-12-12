@@ -377,7 +377,16 @@ bool SIMbase::preprocessC (const IntVec& ignored, bool fixDup, double time0)
   // Compute the set of all MPCs over the whole model. This will also merge
   // multiple constraint equations defined on interfaces between patches.
   MPCSet allMPCs;
-  ASMbase::mergeAndGetAllMPCs(myModel,allMPCs);
+  int mpcOk = ASMbase::mergeAndGetAllMPCs(myModel,allMPCs) ? 1 : 0;
+#if defined(HAS_PETSC) || defined(HAVE_MPI)
+  // The constraints a process is given are those of the patches it owns, so
+  // one of them may fail where the others do not. They have to give up
+  // together, or the rest hang in the collectives further down.
+  if (adm.isParallel())
+    mpcOk = adm.allReduce(mpcOk,MPI_MIN);
+#endif
+  if (!mpcOk)
+    return false;
 
   // Compute coupling coefficients for C1-continuity constraints, if any
   for (ASMbase* pch : myModel)

@@ -33,6 +33,7 @@
 #include "Vec3.h"
 
 #include <array>
+#include <cstdlib>
 #include <fstream>
 #include <numeric>
 #include <utility>
@@ -1425,8 +1426,22 @@ bool ASMu2Dmx::connectPatch (int edge, ASM2D& neighbor, int nedge, bool revers,
   for (size_t i = 1; i <= m_basis.size(); ++i)
     if (basis == 0 ? this->isContinuousBasis(i)
                    : i == static_cast<size_t>(basis))
-      if (!this->connectBasis(edge,*neighMx,nedge,revers,i,0,0,coordCheck,thick))
+    {
+      // A basis following the parametrization meets the basis of the
+      // parameter of the neighbour it pairs with
+      const int ni = this->dofsFollowParametrization(i) ?
+        std::abs(ASMbase::pairedDirection(edge,nedge,revers,i)) : i;
+      if (ni < 1 || ni > static_cast<int>(neighMx->m_basis.size()))
+      {
+        std::cerr <<" *** ASMu2Dmx::connectPatch: Edge "<< nedge
+                  <<" of the neighbour pairs with no basis of it."
+                  << std::endl;
         return false;
+      }
+      if (!this->connectBasis(edge,*neighMx,nedge,revers,i,0,0,
+                              coordCheck,thick,ni))
+        return false;
+    }
 
   this->addNeighbor(neighMx);
   return true;

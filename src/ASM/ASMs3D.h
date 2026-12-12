@@ -696,9 +696,11 @@ protected:
   //! \param[in] master 0-based index of the first master node in this basis
   //! \param[in] coordCheck False to disable coordinate checks (periodic connections)
   //! \param[in] thick Thickness of connection
+  //! \param[in] nbasis Which basis of the neighbor to connect to,
+  //! zero for the same as \a basis
   bool connectBasis(int face, ASMs3D& neighbor, int nface, int norient,
                     int basis = 1, int slave = 0, int master = 0,
-                    bool coordCheck = true, int thick = 1);
+                    bool coordCheck = true, int thick = 1, int nbasis = 0);
 
   //! \brief Extracts parameter values of the Gauss points in one direction.
   //! \param[out] uGP Parameter values in given direction for all points

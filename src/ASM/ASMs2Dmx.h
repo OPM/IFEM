@@ -95,6 +95,12 @@ public:
   virtual bool dofsFollowParametrization(size_t basis) const
   { return piola && ASMmxBase::compatibleSpace() && basis <= nsd; }
 
+  //! \brief Returns \e true if the DOFs of a basis measure a flux.
+  //! \param[in] basis 1-based basis index
+  virtual bool dofsMeasureFlux(size_t basis) const
+  { return this->dofsFollowParametrization(basis) &&
+           ASMmxBase::Type == ASMmxBase::DIV_COMPATIBLE; }
+
   //! \brief Returns the total number of nodes in this patch.
   virtual size_t getNoNodes(int basis) const;
   //! \brief Returns the number of solution fields.

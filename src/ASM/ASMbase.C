@@ -194,6 +194,7 @@ void ASMbase::clear (bool retainGeometry)
   BCode.clear();
   dCode.clear();
   mpcs.clear();
+  flippedTies.clear();
 
   MNEC.clear();
 
@@ -655,8 +656,10 @@ bool ASMbase::addMPC (MPC*& mpc, int code, bool verbose, bool overrideD)
   if (!mpc) return true;
 
   int sdof = mpc->getSlave().dof;
-  BCVec::iterator bit = std::find_if(BCode.begin(),BCode.end(),
-                                     fixed(mpc->getSlave().node,sdof));
+  BCVec::iterator bit = BCode.end();
+  if (sdof >= 1 && sdof <= 6)
+    bit = std::find_if(BCode.begin(),BCode.end(),
+                       fixed(mpc->getSlave().node,sdof));
   if (bit != BCode.end())
   {
     if (!overrideD)
@@ -678,7 +681,7 @@ bool ASMbase::addMPC (MPC*& mpc, int code, bool verbose, bool overrideD)
 #if SP_DEBUG > 1
     if (verbose) std::cout <<"Added constraint: "<< *mpc;
 #endif
-    if (code > 0) dCode[mpc] = code;
+    if (code != 0) dCode[mpc] = code;
     return true;
   }
   else if (overrideD && (*mit.first)->getNoMaster() == 0)
@@ -692,7 +695,7 @@ bool ASMbase::addMPC (MPC*& mpc, int code, bool verbose, bool overrideD)
     mpcs.erase(mit.first);
     delete *mit.first;
     mpcs.insert(mpc);
-    if (code > 0) dCode[mpc] = code;
+    if (code != 0) dCode[mpc] = code;
     return true;
   }
 
@@ -702,6 +705,46 @@ bool ASMbase::addMPC (MPC*& mpc, int code, bool verbose, bool overrideD)
   delete mpc;
   mpc = *mit.first; // This DOF is already a slave in another MPC-equation
   return false;
+}
+
+
+int ASMbase::pairedDirection (int lIndex, int nIndex, bool revers, int dir)
+{
+  const int mine   = (lIndex%10 + 1)/2;
+  const int theirs = (nIndex%10 + 1)/2;
+  if (dir == mine)
+    return (lIndex+nIndex)%2 ? theirs : -theirs;
+
+  return revers ? theirs-3 : 3-theirs;
+}
+
+
+bool ASMbase::sameParametrization (int lIndex, int nIndex, int orient,
+                                   int basis, const ASMbase& neighbor) const
+{
+  Real2DMat mine, theirs;
+  if (!this->getParameterDomain(mine) || !neighbor.getParameterDomain(theirs))
+    return true; // nothing to measure them by
+
+  const bool flux = this->dofsMeasureFlux(basis);
+  double here = 1.0, there = 1.0;
+  for (int dir = 1; dir <= static_cast<int>(mine.size()); dir++)
+  {
+    if (flux ? dir == basis : dir != basis)
+      continue;
+
+    const int paired = mine.size() > 2
+      ? std::abs(ASMbase::pairedDirection(lIndex,nIndex,orient,dir))
+      : std::abs(ASMbase::pairedDirection(lIndex,nIndex,orient != 0,dir));
+    if (paired < 1 || paired > static_cast<int>(theirs.size()))
+      return false;
+
+    here  *= mine[dir-1].back() - mine[dir-1].front();
+    there *= theirs[paired-1].back() - theirs[paired-1].front();
+  }
+
+  return std::fabs(here-there) <=
+         1.0e-12*std::max(std::fabs(here),std::fabs(there));
 }
 
 
@@ -1149,6 +1192,29 @@ int ASMbase::fix (size_t inod, int dirs)
 }
 
 
+bool ASMbase::holdAtZero (size_t inod, int dof, bool commit)
+{
+  const int node = this->getNodeID(inod);
+  if (node < 1 || dof < 1 || dof > this->getNodalDOFs(inod))
+    return false; // not a component of a node of this patch at all
+
+  if (dof <= 6 && dof <= nf)
+    return commit ? this->fix(inod,dof) == 0 : true;
+
+  // An equation on the component already, which will do if it is this one:
+  // no masters, no constant, and no function to give it one later
+  if (MPC* held = this->findMPC(node,dof))
+    return held->getNoMaster() == 0 && held->getSlave().coeff == 0.0 &&
+           dCode.find(held) == dCode.end();
+  else if (!commit)
+    return true;
+
+  // A fixed slave takes the equation, and says the component is held already
+  MPC* zero = new MPC(node,dof);
+  return this->addMPC(zero);
+}
+
+
 bool ASMbase::allDofs (int dirs) const
 {
   int myDof = 0;
@@ -1160,21 +1226,440 @@ bool ASMbase::allDofs (int dirs) const
 }
 
 
-void ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
+bool ASMbase::resolveFlippedTies (const ASM::PatchVec& model)
 {
-  // Build the set of constraint equations over all patches in the model
-  if (model.size() == 1)
+  std::map<int,std::pair<int,double>> parent;
+  std::function<std::pair<int,double>(int)> root =
+    [&parent,&root](int node) -> std::pair<int,double>
   {
-    // Trivial for single-patch models
-    allMPCs.insert(model.front()->begin_MPC(),model.front()->end_MPC());
-    return;
+    auto it = parent.find(node);
+    if (it == parent.end() || it->second.first == node)
+      return { node, 1.0 };
+
+    const std::pair<int,double> r = root(it->second.first);
+    it->second = { r.first, r.second*it->second.second };
+    return it->second;
+  };
+
+  std::set<int> nodes, vanish;
+  for (ASMbase* pch : model)
+    for (const FlippedTie& tie : pch->flippedTies)
+    {
+      const int slave = pch->getNodeID(tie.inod);
+      const int master = tie.master ? tie.master->getNodeID(tie.jnod) : 0;
+      if (slave < 1 || master < 1)
+        continue;
+
+      nodes.insert(slave);
+      nodes.insert(master);
+      const std::pair<int,double> rs = root(slave);
+      const std::pair<int,double> rm = root(master);
+      if (rs.first != rm.first)
+      {
+        parent[rs.first] = { rm.first, -rm.second/rs.second };
+        if (vanish.erase(rs.first) > 0)
+          vanish.insert(rm.first);
+      }
+      else if (std::fabs(rs.second + rm.second) > 1.0e-12)
+        vanish.insert(rs.first); // the two ways round the loop disagree
+    }
+
+  auto&& resolved = [&model](bool done)
+  {
+    if (done)
+      for (ASMbase* pch : model)
+        pch->flippedTies.clear();
+
+    return done;
+  };
+
+  if (nodes.empty())
+    return resolved(true); // nothing was tied, nothing to look up either
+
+  std::map<int,std::pair<ASMbase*,size_t>> owner;
+  for (ASMbase* pch : model)
+    for (size_t inod = 1; inod <= pch->MLGN.size(); inod++)
+      owner.emplace(pch->MLGN[inod-1],std::make_pair(pch,inod));
+
+  auto&& constrain = [&owner](int node) -> std::pair<ASMbase*,size_t>
+  {
+    std::map<int,std::pair<ASMbase*,size_t>>::const_iterator it =
+      owner.find(node);
+    return it == owner.end() ? std::pair<ASMbase*,size_t>(nullptr,0)
+                             : it->second;
+  };
+
+  using DOFkey = std::pair<int,int>;
+
+  std::set<DOFkey> fixedDofs;
+  for (ASMbase* pch : model)
+    for (BCVec::const_iterator bit = pch->begin_BC();
+         bit != pch->end_BC(); ++bit)
+    {
+      const char code[6] = { bit->CX, bit->CY, bit->CZ,
+                             bit->RX, bit->RY, bit->RZ };
+      for (int dof = 1; dof <= 6; dof++)
+        if (code[dof-1] == 0)
+          fixedDofs.insert({bit->node,dof});
+    }
+
+  std::map<DOFkey,std::pair<ASMbase*,MPC*>> equations;
+  for (ASMbase* pch : model)
+    for (MPCIter it = pch->begin_MPC(); it != pch->end_MPC(); ++it)
+      equations.emplace(DOFkey((*it)->getSlave().node,(*it)->getSlave().dof),
+                        std::make_pair(pch,*it));
+
+  auto&& givesValue = [](const std::pair<ASMbase*,MPC*>& eq)
+  {
+    return eq.second->getSlave().coeff != 0.0 ||
+           eq.first->dCode.find(eq.second) != eq.first->dCode.end();
+  };
+
+  auto&& heldAtZero = [&fixedDofs,&equations,&givesValue](const DOFkey& dof)
+  {
+    if (fixedDofs.find(dof) != fixedDofs.end())
+      return true;
+
+    const auto it = equations.find(dof);
+    return it != equations.end() && it->second.second->getNoMaster() == 0 &&
+           !givesValue(it->second);
+  };
+
+  auto&& carried = [&heldAtZero](const MPC* mpc)
+  {
+    std::vector<MPC::DOF> terms;
+    for (size_t i = 0; i < mpc->getNoMaster(); i++)
+      if (mpc->getMaster(i).coeff != 0.0 &&
+          !heldAtZero({mpc->getMaster(i).node,mpc->getMaster(i).dof}))
+        terms.push_back(mpc->getMaster(i));
+
+    return terms;
+  };
+
+  struct Written
+  {
+    std::map<DOFkey,double> terms;
+    double constant = 0.0;
+    bool   known = true;
+  };
+
+  std::map<DOFkey,Written> written;
+  std::function<const Written*(const DOFkey&,std::set<DOFkey>&)> writeOut =
+    [&equations,&heldAtZero,&written,&writeOut]
+    (const DOFkey& dof, std::set<DOFkey>& path) -> const Written*
+  {
+    const std::map<DOFkey,Written>::const_iterator done = written.find(dof);
+    if (done != written.end())
+      return done->second.known ? &done->second : nullptr;
+    else if (!path.insert(dof).second)
+      return nullptr;
+
+    Written out;
+    const std::map<DOFkey,std::pair<ASMbase*,MPC*>>::const_iterator eq =
+      equations.find(dof);
+    if (eq == equations.end() ||
+        eq->second.first->dCode.find(eq->second.second) !=
+        eq->second.first->dCode.end())
+      out.known = false;
+    else
+    {
+      const MPC* mpc = eq->second.second;
+      out.constant = mpc->getSlave().coeff;
+      for (size_t i = 0; i < mpc->getNoMaster() && out.known; i++)
+      {
+        const MPC::DOF& term = mpc->getMaster(i);
+        const DOFkey key(term.node,term.dof);
+        if (term.coeff == 0.0 || heldAtZero(key))
+          continue;
+        else if (equations.find(key) == equations.end())
+        {
+          if ((out.terms[key] += term.coeff) == 0.0)
+            out.terms.erase(key);
+        }
+        else if (const Written* step = writeOut(key,path))
+        {
+          out.constant += term.coeff*step->constant;
+          for (const std::pair<const DOFkey,double>& was : step->terms)
+            if ((out.terms[was.first] += term.coeff*was.second) == 0.0)
+              out.terms.erase(was.first);
+        }
+        else
+          out.known = false;
+      }
+    }
+
+    path.erase(dof);
+    const bool known = out.known;
+    const Written& kept = written.emplace(dof,std::move(out)).first->second;
+    return known ? &kept : nullptr;
+  };
+
+  auto&& condition = [&equations](const DOFkey& dof) -> const MPC*
+  {
+    const auto it = equations.find(dof);
+    return it == equations.end() ? nullptr : it->second.second;
+  };
+
+  auto&& follow = [&equations,&heldAtZero,&givesValue,&carried](DOFkey& dof,
+                                                                double& coeff,
+                                                                bool& held)
+  {
+    for (std::set<DOFkey> seen; seen.insert(dof).second;)
+    {
+      if (heldAtZero(dof))
+        return;
+
+      const auto it = equations.find(dof);
+      if (it == equations.end())
+        return;
+
+      const std::vector<MPC::DOF> terms = carried(it->second.second);
+      if (terms.size() > 1 || givesValue(it->second))
+      {
+        held = true;
+        return;
+      }
+      else if (terms.empty())
+      {
+        coeff = 0.0;
+        return;
+      }
+
+      coeff *= terms.front().coeff;
+      if (coeff == 0.0)
+        return;
+
+      dof = { terms.front().node, terms.front().dof };
+    }
+
+    held = true;
+  };
+
+  auto&& same = [](double a, double b)
+  {
+    return std::fabs(a-b) <= 1.0e-12*std::max(std::fabs(a),std::fabs(b));
+  };
+
+  auto&& agree = [&same,&writeOut](const DOFkey& a, double fa,
+                                   const DOFkey& b, double fb)
+  {
+    std::set<DOFkey> path;
+    const Written* mine = writeOut(a,path);
+    const Written* theirs = writeOut(b,path);
+    if (!mine || !theirs)
+      return false;
+
+    const double scale = fb/fa;
+    if (!same(mine->constant*scale,theirs->constant) ||
+        mine->terms.size() != theirs->terms.size())
+      return false;
+
+    std::map<DOFkey,double>::const_iterator mit = mine->terms.begin();
+    std::map<DOFkey,double>::const_iterator tit = theirs->terms.begin();
+    for (; mit != mine->terms.end(); ++mit, ++tit)
+      if (mit->first != tit->first || !same(mit->second*scale,tit->second))
+        return false;
+
+    return true;
+  };
+
+  auto&& reaches = [&condition,&heldAtZero](const DOFkey& from,
+                                            const DOFkey& to)
+  {
+    std::set<DOFkey> seen;
+    for (std::vector<DOFkey> stack(1,from); !stack.empty();)
+    {
+      const DOFkey dof = stack.back();
+      stack.pop_back();
+      if (dof == to)
+        return true;
+      else if (!seen.insert(dof).second || heldAtZero(dof))
+        continue;
+
+      if (const MPC* mpc = condition(dof))
+        for (size_t i = 0; i < mpc->getNoMaster(); i++)
+          if (mpc->getMaster(i).coeff != 0.0)
+            stack.push_back({mpc->getMaster(i).node,mpc->getMaster(i).dof});
+    }
+
+    return false;
+  };
+
+  std::map<int,std::vector<std::pair<int,double>>> classes;
+  for (int node : nodes)
+    if (constrain(node).first)
+      classes[root(node).first].emplace_back(node,root(node).second);
+
+  struct End
+  {
+    ASMbase* owner;
+    size_t   inod;
+    int      id;
+    int      dof;
+    double   sign;
+    bool     held;
+  };
+
+  struct Pending { DOFkey one, other; double mine, theirs; int id, nid; };
+  std::vector<Pending> pending;
+
+  struct Hold { ASMbase* owner; size_t inod; int dof; };
+  std::vector<Hold> toHold;
+  std::vector<std::pair<ASMbase*,MPC*>> toAdd;
+
+  bool ok = true;
+  for (const std::pair<const int,std::vector<std::pair<int,double>>>& cls :
+       classes)
+  {
+    std::map<DOFkey,End> ends;
+    bool vanishes = vanish.find(cls.first) != vanish.end();
+    for (const std::pair<int,double>& node : cls.second)
+    {
+      double coeff = 1.0;
+      bool held = false;
+      DOFkey end(node.first,1);
+      follow(end,coeff,held);
+      if (coeff == 0.0)
+      {
+        vanishes = true;
+        continue;
+      }
+
+      const std::pair<ASMbase*,size_t> at = constrain(end.first);
+      if (!at.first)
+        continue;
+
+      vanishes = vanishes || heldAtZero({node.first,1}) || heldAtZero(end);
+      End here = {at.first,at.second,end.first,end.second,
+                  node.second/coeff,held};
+      const double sign = here.sign;
+      std::pair<std::map<DOFkey,End>::iterator,bool> there =
+        ends.insert({end,here});
+      const double was = there.first->second.sign;
+      if (!there.second && std::fabs(was-sign) >
+          1.0e-12*std::max(std::fabs(was),std::fabs(sign)))
+        vanishes = true;
+    }
+
+    if (ends.empty())
+      continue;
+
+    if (vanishes)
+    {
+      for (const std::pair<const DOFkey,End>& end : ends)
+        if (end.second.held)
+        {
+          std::cerr <<" *** ASMbase::resolveFlippedTies: Node "<< end.second.id
+                    <<" it vanishes."<< std::endl;
+          ok = false;
+        }
+        else if (end.second.owner->holdAtZero(end.second.inod,
+                                              end.second.dof,false))
+        {
+          toHold.push_back({end.second.owner,end.second.inod,end.second.dof});
+          fixedDofs.insert(end.first);
+        }
+        else
+        {
+          std::cerr <<" *** ASMbase::resolveFlippedTies: Node "<< end.second.id
+                    <<" has no degree of freedom "<< end.second.dof << std::endl;
+          ok = false;
+        }
+
+      continue;
+    }
+
+    const End* repr = &ends.begin()->second;
+    for (const std::pair<const DOFkey,End>& end : ends)
+      if (end.second.held && !repr->held)
+        repr = &end.second;
+
+    const DOFkey master(repr->id,repr->dof);
+    for (const std::pair<const DOFkey,End>& end : ends)
+      if (end.first == master)
+        continue;
+      else if (end.second.held)
+        pending.push_back({master,end.first,repr->sign,end.second.sign,
+                           repr->id,end.second.id});
+      else if (reaches(master,end.first))
+      {
+        std::cerr <<" *** ASMbase::resolveFlippedTies: The constraints on node"
+                  <<" "<< repr->id <<" are written in terms of node "
+                  << end.second.id <<". Eliminating"
+                  <<" one of the two is beyond this resolution."<< std::endl;
+        ok = false;
+      }
+      else if (end.second.dof > end.second.owner->getNodalDOFs(end.second.inod)
+               || repr->dof > repr->owner->getNodalDOFs(repr->inod))
+      {
+        std::cerr <<" *** ASMbase::resolveFlippedTies: The tie between nodes "
+                  << repr->id <<" and "<< end.second.id <<" is written on a"
+                  <<" degree of freedom one of them does not have."<< std::endl;
+        ok = false;
+      }
+      else
+      {
+        MPC* cons = new MPC(end.second.id,end.second.dof);
+        cons->addMaster(repr->id,repr->dof,end.second.sign/repr->sign,0.0);
+        toAdd.emplace_back(end.second.owner,cons);
+        equations.emplace(end.first,std::make_pair(end.second.owner,cons));
+      }
   }
 
-  // In multi-patch models interface nodes may be constrained twice or more.
-  // Resolve this such that allMPCs only contains the set of unique MPCs.
+  for (const Pending& both : pending)
+    if (!agree(both.one,both.mine,both.other,both.theirs))
+    {
+      std::cerr <<" *** ASMbase::resolveFlippedTies: Nodes "<< both.id
+                <<" and "<< both.nid <<" carry one quantity, and both hold a"
+                <<" value of their own already."<< std::endl;
+      ok = false;
+    }
+
+  if (!ok)
+  {
+    for (const std::pair<ASMbase*,MPC*>& add : toAdd)
+      delete add.second;
+
+    return resolved(false);
+  }
+
+  for (const Hold& hold : toHold)
+    hold.owner->holdAtZero(hold.inod,hold.dof);
+
+  for (const std::pair<ASMbase*,MPC*>& add : toAdd)
+  {
+    MPC* cons = add.second;
+    add.first->addMPC(cons);
+  }
+
+  return resolved(true);
+}
+
+
+MPCSet ASMbase::valuesComingLater (const ASM::PatchVec& model)
+{
+  MPCSet later;
+  for (const ASMbase* pch : model)
+    for (const MPCMap::value_type& code : pch->dCode)
+      later.insert(code.first);
+
+  return later;
+}
+
+
+bool ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
+{
+  // Build the set of constraint equations over all patches in the model
   int nmerged = 0;
   int ndeleted = 0;
-  for (ASMbase* pch : model)
+  if (model.size() == 1)
+  {
+    // A single-patch model has no interface to constrain a node from twice
+    allMPCs.insert(model.front()->begin_MPC(),model.front()->end_MPC());
+  }
+  // In multi-patch models interface nodes may be constrained twice or more.
+  // Resolve this such that allMPCs only contains the set of unique MPCs.
+  else for (ASMbase* pch : model)
   {
     std::vector<MPC*> uniqueMPC;
     uniqueMPC.reserve(pch->getNoMPCs());
@@ -1216,46 +1701,86 @@ void ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
     }
   }
 
-  // Two-point constraints tying DOFs around a loop of patches
-  // may close the loop such that a slave ends up as a
-  // master of its own master.
+  // The assembly leaves out an equation whose slave is fixed, so such an
+  // equation is not part of the loops resolved below. Which degrees of
+  // freedom those are is asked once of every constraint here, and once more
+  // of every one of them further down.
+  std::set<std::pair<int,int>> fixedDofs;
+  auto&& gatherFixed = [&model,&fixedDofs]()
+  {
+    fixedDofs.clear();
+    for (const ASMbase* pch : model)
+      for (BCVec::const_iterator bit = pch->begin_BC();
+           bit != pch->end_BC(); ++bit)
+      {
+        const char code[6] = { bit->CX, bit->CY, bit->CZ,
+                               bit->RX, bit->RY, bit->RZ };
+        for (int dof = 1; dof <= 6; dof++)
+          if (code[dof-1] == 0)
+            fixedDofs.insert({bit->node,dof});
+      }
+  };
+
+  auto&& fixed = [&fixedDofs](const MPC::DOF& dof)
+  {
+    return fixedDofs.find({dof.node,dof.dof}) != fixedDofs.end();
+  };
+
+  gatherFixed();
+
+  for (MPC* mpc : allMPCs)
+    for (size_t i = mpc->getNoMaster(); i > 0; i--)
+      if (mpc->getMaster(i-1).coeff == 0.0)
+        mpc->removeMaster(i-1);
+
+  const MPCSet comingLater = ASMbase::valuesComingLater(model);
+
   using DOFkey = std::pair<int,int>;
-  std::map<DOFkey,std::pair<DOFkey,double>> parent;
-  std::function<std::pair<DOFkey,double>(const DOFkey&)> root =
-    [&parent,&root](const DOFkey& key) -> std::pair<DOFkey,double>
+  struct Link { DOFkey root; double coeff; bool deferred; };
+  std::map<DOFkey,Link> parent;
+  std::function<Link(const DOFkey&)> root =
+    [&parent,&root](const DOFkey& key) -> Link
   {
     auto it = parent.find(key);
-    if (it == parent.end() || it->second.first == key)
-      return { key, 1.0 };
+    if (it == parent.end() || it->second.root == key)
+      return { key, 1.0, false };
 
-    const std::pair<DOFkey,double> r = root(it->second.first);
-    it->second = { r.first, r.second*it->second.second };
+    const Link r = root(it->second.root);
+    it->second = { r.root, r.coeff*it->second.coeff,
+                   r.deferred || it->second.deferred };
     return it->second;
   };
 
+  bool ok = true;
   std::vector<MPC*> redundant;
   std::set<DOFkey> vanished;
   for (MPC* mpc : allMPCs)
-    if (mpc->getNoMaster() == 1 && mpc->getSlave().coeff == 0.0 &&
-        mpc->getMaster(0).coeff != 0.0)
+    if (mpc->getNoMaster() == 1 && mpc->getMaster(0).coeff != 0.0 &&
+        !fixed(mpc->getSlave()))
     {
       const MPC::DOF& slv = mpc->getSlave();
       const MPC::DOF& mst = mpc->getMaster(0);
-      const std::pair<DOFkey,double> rs = root({slv.node,slv.dof});
-      const std::pair<DOFkey,double> rm = root({mst.node,mst.dof});
-      if (rs.first != rm.first) // slave = coeff*master, root to root
-        parent[rs.first] = { rm.first, mst.coeff*rm.second/rs.second };
+      const Link rs = root({slv.node,slv.dof});
+      const Link rm = root({mst.node,mst.dof});
+      const bool offset = rs.deferred || rm.deferred || slv.coeff != 0.0 ||
+                          comingLater.find(mpc) != comingLater.end();
+      if (rs.root != rm.root) // slave = coeff*master, root to root
+        parent[rs.root] = { rm.root, mst.coeff*rm.coeff/rs.coeff, offset };
+      else if (offset)
+      {
+        std::cerr <<" *** ASMbase::mergeAndGetAllMPCs: Constraint "<< *mpc
+                  <<"     closes a loop over an equation which carries a"
+                  <<" constant of its own."<< std::endl;
+        ok = false;
+      }
       else
       {
-        if (std::fabs(rs.second - mst.coeff*rm.second) > 1.0e-12)
+        if (std::fabs(rs.coeff - mst.coeff*rm.coeff) > 1.0e-12)
         {
-          // The constraint and the others relate the two DOFs by different
-          // factors, so the only value satisfying both is zero. Dropping it
-          // as redundant would leave the whole class free instead.
           std::cerr <<" *** ASMbase::mergeAndGetAllMPCs: Constraint "<< *mpc
                     <<"     contradicts the other constraints; the degrees of"
                     <<" freedom it relates are fixed."<< std::endl;
-          vanished.insert(rs.first);
+          vanished.insert(rs.root);
         }
         redundant.push_back(mpc);
       }
@@ -1274,15 +1799,31 @@ void ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
     ndeleted++;
   }
 
-  // Fixing the root of a contradictory class takes the rest of it to zero
-  // as well, the constraints relating them to it having survived
   for (const DOFkey& dof : vanished)
     for (ASMbase* pch : model)
       if (size_t inod = pch->getNodeIndex(dof.first); inod > 0)
       {
-        pch->fix(inod,dof.second);
+        if (!pch->holdAtZero(inod,dof.second))
+        {
+          std::cerr <<" *** ASMbase::mergeAndGetAllMPCs: Node "<< dof.first
+                    <<" has no degree of freedom "<< dof.second <<" to hold"
+                    <<" the zero its constraints leave it."<< std::endl;
+          ok = false;
+        }
         break;
       }
+
+  ok = ASMbase::resolveFlippedTies(model) && ok;
+  for (ASMbase* pch : model)
+    allMPCs.insert(pch->begin_MPC(),pch->end_MPC());
+
+  gatherFixed(); // both steps above may have fixed more of them
+
+  for (MPCIter it = allMPCs.begin(); it != allMPCs.end();)
+    if (fixed((*it)->getSlave()))
+      it = allMPCs.erase(it);
+    else
+      ++it;
 
   if (nmerged > 0)
     IFEM::cout <<"Merged "<< nmerged <<" MPC equations."<< std::endl;
@@ -1290,10 +1831,12 @@ void ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
     IFEM::cout <<"Deleted "<< ndeleted <<" MPC equations."<< std::endl;
 
 #if SP_DEBUG > 1
-  if (allMPCs.empty()) return;
+  if (allMPCs.empty()) return ok;
   std::cout <<"\nMulti-point constraints:\n";
   for (const MPC* mpc : allMPCs) std::cout << *mpc;
 #endif
+
+  return ok;
 }
 
 
@@ -1349,10 +1892,12 @@ void ASMbase::resolveMPCchains (const MPCSet& allMPCs,
         mpc->addOffset(coeff*(*cit)->getSlave().coeff);
 
         // Add masters from the other equations
+        // The factor of a substituted master is kept whatever its size: it
+        // is as much of the equation as the one it was substituted for
         for (size_t j = 0; j < (*cit)->getNoMaster(); j++)
           mpc->addMaster((*cit)->getMaster(j).node,
                          (*cit)->getMaster(j).dof,
-                         (*cit)->getMaster(j).coeff*coeff);
+                         (*cit)->getMaster(j).coeff*coeff,0.0);
         resolved = true;
       }
       else
@@ -1365,8 +1910,12 @@ void ASMbase::resolveMPCchains (const MPCSet& allMPCs,
     return resolved;
   };
 
+  // Which equations a function gives a constant, asked once of the model
+  const MPCSet comingLater = ASMbase::valuesComingLater(model);
+
   // Recursive lambda function for linking the chained MPC-equations.
-  std::function<bool(MPC*)> resolveLnk = [&allMPCs,&model,&resolveLnk](MPC* mpc)
+  std::function<bool(MPC*)> resolveLnk =
+    [&allMPCs,&model,&comingLater,&resolveLnk](MPC* mpc)
   {
     if (!mpc) return false;
 
@@ -1374,12 +1923,16 @@ void ASMbase::resolveMPCchains (const MPCSet& allMPCs,
     {
       int node = mpc->getMaster(i).node;
       int ldof = mpc->getMaster(i).dof;
-      for (ASMbase* pch : model)
-        if (pch->isFixed(node,ldof))
-        {
-          ldof = -1;
-          break;
-        }
+      // A fixation code is one digit of a string of them, and reaches the
+      // first six components of a node. One beyond those is not the
+      // component its own digits spell, and no code holds it.
+      if (ldof >= 1 && ldof <= 6)
+        for (ASMbase* pch : model)
+          if (pch->isFixed(node,ldof))
+          {
+            ldof = -1;
+            break;
+          }
 
       if (ldof > 0)
       {
@@ -1396,7 +1949,10 @@ void ASMbase::resolveMPCchains (const MPCSet& allMPCs,
         mpc->removeMaster(i);
     }
 
-    return mpc->getNoMaster() > 0 || mpc->getSlave().coeff != 0.0;
+    // A constraint whose constant a function gives still carries a zero here,
+    // and holds its slave at whatever the function makes of it all the same
+    return mpc->getNoMaster() > 0 || mpc->getSlave().coeff != 0.0 ||
+           comingLater.find(mpc) != comingLater.end();
   };
 
   int nresolved = 0;
@@ -1430,13 +1986,15 @@ bool ASMbase::hasTimeDependentDirichlet (const std::map<int,RealFunc*>& func,
 {
   std::map<int,RealFunc*>::const_iterator fit;
   std::map<int,VecFunc*>::const_iterator vfit;
+  // A projection evaluates the function the positive code names, so a
+  // condition it gives its value varies in time with that function too
   for (const MPCMap::value_type& cit : dCode)
-    if ((fit = func.find(cit.second)) != func.end())
+    if ((fit = func.find(std::abs(cit.second))) != func.end())
     {
       if (!fit->second->isConstant())
         return true;
     }
-    else if ((vfit = vfunc.find(cit.second)) != vfunc.end())
+    else if ((vfit = vfunc.find(std::abs(cit.second))) != vfunc.end())
     {
       if (!vfit->second->isConstant())
         return true;
@@ -1462,7 +2020,7 @@ bool ASMbase::updateDirichlet (const std::map<int,RealFunc*>& func,
       return false;
     }
 
-    if (this->isPiolaDirichlet(cit.second))
+    if (cit.second < 0 || this->isPiolaDirichlet(cit.second))
       continue; // Prescribed by the patch, direct evaluation would be wrong
 
     int node = cit.first->getSlave().node;

@@ -669,8 +669,11 @@ bool ASMu2D::connectPatch (int edge, ASM2D& neighbor, int nedge,
 
 bool ASMu2D::connectBasis (int edge, ASMu2D& neighbor, int nedge, bool revers,
                            int basis, int slave, int master,
-                           bool coordCheck, int thick)
+                           bool coordCheck, int thick, int nbasis)
 {
+  if (nbasis == 0)
+    nbasis = basis;
+
   if (this->isShared() && neighbor.isShared())
     return true;
   else if (this->isShared() || neighbor.isShared())
@@ -688,7 +691,7 @@ bool ASMu2D::connectBasis (int edge, ASMu2D& neighbor, int nedge, bool revers,
 
   // Set up the master node numbers for the neighboring surface patch
   IntVec masterNodes;
-  neighbor.getBoundaryNodes(nedge, masterNodes, basis, thick, 0, true);
+  neighbor.getBoundaryNodes(nedge, masterNodes, nbasis, thick, 0, true);
   for (int& it : masterNodes)
     it += master;
 
@@ -699,12 +702,36 @@ bool ASMu2D::connectBasis (int edge, ASMu2D& neighbor, int nedge, bool revers,
     return false;
   }
 
-  // The two sides traverse the interface in opposite directions, so a degree
-  // of freedom which follows the parametrization has the opposite sign on the
-  // two sides and describes the same velocity. Such a pair has to be tied by a
-  // constraint rather than merged into one degree of freedom. A div-compatible
-  // basis carries a single component per node, hence the local DOF is 1.
-  const bool flipSign = revers && this->dofsFollowParametrization(basis);
+  // A degree of freedom which follows the parametrization belongs to one of
+  // the two parameters and has the sign that parameter runs in. The bases
+  // here are one per parameter, so it is tied to the basis of the parameter
+  // of the neighbour it meets, which is the other one where the edge is
+  // turned, and where they run opposite ways the pair describes the same
+  // velocity with two signs and is tied by a constraint rather than merged
+  // into one degree of freedom. Such a basis carries a single component per
+  // node, hence the local DOF is 1.
+  bool flipSign = false;
+  if (this->dofsFollowParametrization(basis))
+  {
+    const int paired = ASMbase::pairedDirection(edge,nedge,revers,basis);
+    if (paired != nbasis && paired != -nbasis)
+    {
+      std::cerr <<" *** ASMu2D::connectBasis: Parameter "<< basis <<" of edge "
+                << edge <<" meets parameter "<< (paired < 0 ? -paired : paired)
+                <<" of edge "<< nedge <<" of the neighbour, not "<< nbasis
+                <<"."<< std::endl;
+      return false;
+    }
+    flipSign = paired < 0;
+
+    if (!this->sameParametrization(edge,nedge,revers,basis,neighbor))
+    {
+      std::cerr <<" *** ASMu2D::connectBasis: Edge "<< edge <<" and edge "
+                << nedge <<" of the neighbour are parametrized over"
+                <<" different lengths."<< std::endl;
+      return false;
+    }
+  }
 
   const double xtol = 1.0e-4;
   for (size_t i = 0; i < masterNodes.size(); ++i)
@@ -720,11 +747,9 @@ bool ASMu2D::connectBasis (int edge, ASMu2D& neighbor, int nedge, bool revers,
       return false;
     }
     else if (flipSign)
-    {
-      if (!this->add2PC(this->getNodeID(slvn),1,
-                        neighbor.getNodeID(node),0,-1.0))
-        return false;
-    }
+      // Which of the two ends up the slave follows from all the ties
+      // together, so this one is resolved once the model is connected
+      this->addFlippedTie(slvn,neighbor,node);
     else
       ASMbase::collapseNodes(neighbor,node,*this,slvn);
   }
