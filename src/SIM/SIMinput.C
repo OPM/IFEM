@@ -746,7 +746,7 @@ bool SIMinput::parseBCTag (const tinyxml2::XMLElement* elem)
       // resolve it for each boundary the property set expands into.
       if (utl::getAttribute(elem,"direction",direction) && direction == 0)
       {
-        basis = -1;
+        basis = Property::NORMAL_BASIS;
         comp = 1; // a div-compatible velocity basis has a single component
       }
     }
@@ -1643,7 +1643,7 @@ size_t SIMinput::setPropertyType (int code, Property::Type ptype,
 
         ++nDefined;
         p->pcode = ptype;
-        if (basis >= 0)
+        if (basis > Property::NORMAL_BASIS)
           p->basis = basis;
         else if (ASMbase* pch = this->getPatch(p->patch); pch &&
                  abs(p->ldim)+1 == pch->getNoParamDim())
@@ -1705,10 +1705,10 @@ size_t SIMinput::setPropertyType (int code, Property::Type ptype,
 
 
 size_t SIMinput::setVecProperty (int code, Property::Type ptype,
-                                 VecFunc* field, int pflag)
+                                 VecFunc* field, int pflag, char basis)
 {
   if (field) myVectors[abs(code)] = field;
-  return this->setPropertyType(code,ptype,pflag);
+  return this->setPropertyType(code,ptype,pflag,basis);
 }
 
 

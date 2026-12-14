@@ -141,9 +141,10 @@ public:
 
   //! \brief Defines a vector field property.
   size_t setVecProperty(int code, Property::Type ptype,
-                        VecFunc* field = nullptr, int pflag = -1)
+                        VecFunc* field = nullptr, int pflag = -1,
+                        char basis = 1)
   {
-    return S1.setVecProperty(code, ptype, field, pflag);
+    return S1.setVecProperty(code, ptype, field, pflag, basis);
   }
 
   //! \brief Registers the field vectors for storage on HDF5 output.
