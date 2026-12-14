@@ -91,8 +91,10 @@ public:
   //! \param[in] ptype The property type to be associated with the given code
   //! \param[in] field The vector field representing the physical property
   //! \param[in] pflag Flag for local axis directions (see setPropertyType)
+  //! \param[in] basis 1-based index for basis or Property::NORMAL_BASIS
   size_t setVecProperty(int code, Property::Type ptype,
-                        VecFunc* field = nullptr, int pflag = -1);
+                        VecFunc* field = nullptr, int pflag = -1,
+                        char basis = 1);
 
   //! \brief Defines a traction field property.
   //! \param[in] code The property code to be associated with the property
@@ -159,7 +161,7 @@ public:
   //! \param[in] code The property code to be associated with the property type
   //! \param[in] ptype The property type to be associated with the given code
   //! \param[in] pindex 0-based index into problem-dependent property container
-  //! \param[in] basis 1-based index into basis associated with property
+  //! \param[in] basis 1-based index for basis or Property::NORMAL_BASIS
   size_t setPropertyType(int code, Property::Type ptype, int pindex = -1,
                          char basis = 1);
 

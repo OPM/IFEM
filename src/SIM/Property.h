@@ -46,6 +46,11 @@ struct Property
     OTHER
   };
 
+  //! \brief Basis index asking for the one that carries the boundary normal.
+  //! \details Since the basis indices are 1-based, zero is used to identify
+  //! the normal direction.
+  static constexpr char NORMAL_BASIS = 0;
+
   Type   pcode; //!< Physical property code
   int    pindx; //!< Physical property index (0-based)
   size_t patch; //!< Patch index [1,nPatch]

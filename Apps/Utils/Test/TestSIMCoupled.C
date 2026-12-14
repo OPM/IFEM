@@ -68,9 +68,10 @@ public:
   {
     return createpropertyset_called = true;
   }
-  size_t setVecProperty(int, Property::Type, VecFunc*, int)
+  size_t setVecProperty(int, Property::Type, VecFunc*, int, char basis)
   {
     setvecproperty_called = true;
+    setvecproperty_basis = basis;
     return 1;
   }
   void registerFields(DataExporter&) { registerfields_called = true; }
@@ -97,6 +98,7 @@ public:
   bool setvecproperty_called;
   bool registerfields_called;
   bool setinitialconditions_called;
+  char setvecproperty_basis = 99; //!< A value no call below gives
   mutable bool hasic_called;
   bool getfield_called;
   bool setvtf_called;
@@ -123,7 +125,8 @@ TEST_CASE("TestSIMCoupled.Override")
   sim.registerDependency(nullptr, "", 2);
   sim.getUniquePropertyCode("", 0);
   sim.createPropertySet("", 0);
-  sim.setVecProperty(0, Property::MATERIAL, nullptr, -1);
+  sim.setVecProperty(0, Property::MATERIAL, nullptr, -1,
+                     Property::NORMAL_BASIS);
   sim.registerFields(exporter);
   sim.setInitialConditions();
   sim.hasIC("");
@@ -149,6 +152,9 @@ TEST_CASE("TestSIMCoupled.Override")
   REQUIRE(!ovr2.createpropertyset_called);
   REQUIRE(ovr1.setvecproperty_called);
   REQUIRE(!ovr2.setvecproperty_called);
+  // The basis has to survive the forwarding, and a negative one has to stay
+  // negative, which it does not if it is passed through a plain char
+  REQUIRE(ovr1.setvecproperty_basis == Property::NORMAL_BASIS);
   REQUIRE(ovr1.registerfields_called);
   REQUIRE(ovr2.registerfields_called);
   REQUIRE(ovr1.setinitialconditions_called);
