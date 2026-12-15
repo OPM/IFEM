@@ -84,7 +84,8 @@ builds master with all downstreams:
 builds the module in the static analysis configurations, one stage after
 another to keep the load down, then runs cppcheck, clang-tidy and infer on the `infer` build and gcovr on
 the `coverage_gcov` build. A `memcheck` configuration, with a toolchain
-running the tests through valgrind, is built with all downstreams. The results are shown by the Warnings Next
+running the tests through valgrind, checks the tests of the module itself;
+each application has a static analysis job of its own. The results are shown by the Warnings Next
 Generation and Coverage plugins. It checks master for changes every night.
 
 The configurations come from `/home/jenkins/build-configurations-sca.sh` on
