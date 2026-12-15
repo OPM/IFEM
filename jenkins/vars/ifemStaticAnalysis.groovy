@@ -2,8 +2,9 @@
 // configuration built one after another to limit the load, and analyses it:
 // cppcheck, clang-tidy and infer on the build of the infer configuration,
 // and the test coverage of the coverage_gcov configuration with gcovr.
-// The memcheck configuration, running the tests through valgrind, is built
-// with all downstreams, unless disabled for modules which do not need it.
+// The memcheck configuration runs the tests of the module through valgrind,
+// unless disabled. Each module checks its own tests, downstreams are not
+// built.
 // The results are recorded with the Warnings Next Generation and Coverage
 // plugins.
 //
@@ -26,8 +27,7 @@ def call(Map args = [:]) {
              statusContexts: false,
              sequential: true,
              exclude: args.containsKey('memcheck') && !args.memcheck ? ['memcheck'] : [],
-             configEnv: [memcheck: ['ghprbCommentBody=with downstreams',
-                                    'OPENBLAS_NUM_THREADS=1']],
+             configEnv: [memcheck: ['OPENBLAS_NUM_THREADS=1']],
              afterBuild: [infer: { analyse(module, suppressions) },
                           coverage_gcov: { coverage(module) }])
 }
