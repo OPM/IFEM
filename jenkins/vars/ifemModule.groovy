@@ -155,8 +155,10 @@ exit 1
       githubNotify context: context, status: 'FAILURE', description: 'Build failed'
     throw err
   } finally {
-    // Ensure the test report is collected even if a downstream fails to build
-    def results = junit testResults: "${name}/testoutput.xml", allowEmptyResults: true
+    // Ensure the test report is collected even if a downstream fails to build.
+    // Each tested module has its own report, with the tests named
+    // <configuration>.<test>.
+    def results = junit testResults: "${name}/build-*/testoutput.xml", allowEmptyResults: true
     if (opts.statusContexts && !failed) {
       if (results.failCount > 0)
         githubNotify context: context, status: 'FAILURE',
