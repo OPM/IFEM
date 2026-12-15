@@ -1859,14 +1859,28 @@ namespace utl //! General utility classes and functions.
   template<class T> std::ostream& operator<<(std::ostream& s,
                                              const vector<T>& X)
   {
+    size_t nzero = 0;
     if (X.size() < 1)
       s <<" (empty)";
     else if (std::find_if(X.begin(), X.end(), [](T x)
                           { return trunc(x) != T(0); }) == X.end())
       s <<" (all zero, size="<< X.size() <<")";
-    else for (size_t i = 0; i < X.size(); i++)
-      s << ((i%nval_per_line) ? ' ':'\n') << trunc(X[i]);
-
+    else for (size_t i = 0; i < X.size(); i += nval_per_line)
+      if (size_t n = std::min(i+nval_per_line,X.size());
+          std::find_if(X.begin()+i, X.begin()+n, [](T x)
+                       { return trunc(x) != T(0); }) == X.begin()+n)
+        nzero += n-i;
+      else
+      {
+        if (nzero > 0)
+          s <<"\n0*("<< nzero <<")";
+        s <<"\n"<< trunc(X[i]);
+        for (size_t j = i+1; j < n; j++)
+          s <<" "<< trunc(X[j]);
+        nzero = 0;
+      }
+    if (nzero > 0)
+      s <<"\n0*("<< nzero <<")";
     return s << std::endl;
   }
 
