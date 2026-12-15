@@ -100,14 +100,18 @@ function build_module {
     test $? -eq 0 || exit 2
     njob=$(( $nproc / 2 ))
     nomp=$(( $nproc > 1 ? 2 : 1))
-    CTEST_OP=${CTEST_OP:-Test}
     if test -z "$CTEST_CONFIGURATION"
     then
-      OMP_NUM_THREADS=$nomp ctest -T ${CTEST_OP} --test-timeout 180 --no-compress-output -j$njob
+      OMP_NUM_THREADS=$nomp ctest --test-timeout 180 -j$njob --output-junit $PWD/testoutput.xml
     else
-     OMP_NUM_THREADS=$nomp ctest -C $CTEST_CONFIGURATION -T ${CTEST_OP} --test-timeout 180 --no-compress-output -j$njob
+      OMP_NUM_THREADS=$nomp ctest -C $CTEST_CONFIGURATION --test-timeout 180 -j$njob --output-junit $PWD/testoutput.xml
     fi
-    $WORKSPACE/deps/IFEM/jenkins/convert.py -x $WORKSPACE/deps/IFEM/jenkins/conv.xsl -t . > testoutput.xml
+    # Name the tests <configuration>.<test>, the build directory is
+    # $WORKSPACE/<configuration>/build-<module>. Test failures are reported
+    # by the junit report, not by the exit status.
+    config=$(basename $(dirname $PWD))
+    sed -i -e "s/classname=\"[^\"]*\"/classname=\"$config\"/" testoutput.xml
+    return 0
   else
     cmake --build . --target install -- -j$nproc
   fi
@@ -224,7 +228,6 @@ function clone_sidestreams {
 function build_downstreams {
   for BTYPE in "${!BTYPES_ARRAY[@]}"
   do
-    egrep_cmd="xml_grep --wrap testsuites --cond testsuite $WORKSPACE/${BTYPES_ARRAY[$BTYPE]}/build-$1/testoutput.xml"
     for downstream in ${downstreams[*]}
     do
       echo "Building downstream $downstream=${downstreamRev[$downstream]} configuration=${BTYPES_ARRAY[$BTYPE]}"
@@ -237,15 +240,7 @@ function build_downstreams {
       cd $WORKSPACE/${BTYPES_ARRAY[$BTYPE]}/build-$downstream
       cmake --build . --target install
       popd
-      egrep_cmd="$egrep_cmd $WORKSPACE/${BTYPES_ARRAY[$BTYPE]}/build-$downstream/testoutput.xml"
     done
-
-    $egrep_cmd > $WORKSPACE/${BTYPES_ARRAY[$BTYPE]}/testoutput.xml
-    test $? -eq 0 || exit 1
-
-    # Name testsuite according to configuration
-    sed -i -e "s/classname=\"TestSuite\"/classname=\"${BTYPES_ARRAY[$BTYPE]}\"/g" $WORKSPACE/${BTYPES_ARRAY[$BTYPE]}/testoutput.xml
-    test $? -eq 0 || exit 1
   done
 }
 
@@ -288,8 +283,5 @@ function build_module_and_upstreams {
     test $? -eq 0 || exit 1
     cmake --build . --target install
     popd
-
-    # Add testsuite names
-    sed -e "s/classname=\"TestSuite\"/classname=\"${BTYPES_ARRAY[$BTYPE]}\"/g" ${WORKSPACE}/${BTYPES_ARRAY[$BTYPE]}/build-$1/testoutput.xml > ${WORKSPACE}/${BTYPES_ARRAY[$BTYPE]}/testoutput.xml
   done
 }
