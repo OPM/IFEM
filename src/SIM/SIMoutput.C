@@ -2126,10 +2126,10 @@ bool SIMoutput::dumpMatlabGrid (std::ostream& os, const std::string& name,
 }
 
 
-bool SIMoutput::dumpGeometry (std::ostream& os) const
+bool SIMoutput::dumpGeometry (std::ostream& os, int basis) const
 {
   for (const ASMbase* pch : myModel)
-    if (!pch->empty() && !pch->write(os))
+    if (!pch->empty() && !pch->write(os,basis))
       return false;
 
   return true;
@@ -2183,9 +2183,17 @@ bool SIMoutput::dumpSolution (const Vector& psol, utl::LogStream& os) const
     return true;
   else if (!mySam)
     return false;
+  else if (this->mixedProblem())
+  {
+    std::cerr <<" *** SIMoutput::dumpSolution(): Not supported for mixed."
+              << std::endl;
+    return false;
+  }
 
   Matrix field;
   Vector& patchSol = myProblem->getSolution();
+  const int nglnod = mySam->getNoNodes();
+  bool okAll = true;
 
   for (const ASMbase* pch : myModel)
   {
@@ -2193,33 +2201,36 @@ bool SIMoutput::dumpSolution (const Vector& psol, utl::LogStream& os) const
       continue; // skip empty patches
 
     if (myModel.size() > 1)
-      os <<"\n# Patch: "<< pch->idx+1;
+      os <<"\n# Patch: "<< pch->idx+1 << std::endl;
 
     // Extract and write primary solution
-    pch->extractNodalVec(psol,patchSol,mySam->getMADOF());
+    if (!pch->extractNodalVec(psol,patchSol,mySam->getMADOF(),nglnod))
+    {
+      okAll = false;
+      continue;
+    }
 
     const size_t nf = pch->getNoFields(1);
     for (size_t k = 0; k < nf; k++)
     {
       os << myProblem->getField1Name(k,"# FE");
       for (size_t j = 1; j <= pch->getNoNodes(); j++)
-      {
-        std::pair<int,int> dofs = mySam->getNodeDOFs(j);
-        int idof = dofs.first+k;
-        if (idof <= dofs.second)
-          os <<"\n"<< utl::trunc(patchSol[idof-1]);
-      }
+        if (const std::pair<int,int> dofs = mySam->getNodeDOFs(j);
+            static_cast<int>(dofs.first+k) <= dofs.second)
+          os <<"\n"<< utl::trunc(patchSol(dofs.first+k));
       os << std::endl;
     }
 
+    if (myProblem->getNoFields(2) < 1)
+      continue;
+
     // Evaluate secondary solution variables
     if (!this->initPatchForEvaluation(pch->idx+1))
-      return false;
-    if (!pch->evalSolution(field,*myProblem))
-      return false;
-
+      okAll = false;
+    else if (!pch->evalSolution(field,*myProblem))
+      okAll = false;
     // Write the secondary solution
-    for (size_t j = 1; j <= field.rows(); j++)
+    else for (size_t j = 1; j <= field.rows(); j++)
     {
       os << myProblem->getField2Name(j-1,"# FE");
       for (size_t k = 1; k <= field.cols(); k++)
@@ -2228,7 +2239,7 @@ bool SIMoutput::dumpSolution (const Vector& psol, utl::LogStream& os) const
     }
   }
 
-  return true;
+  return okAll;
 }
 
 

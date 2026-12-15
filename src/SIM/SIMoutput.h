@@ -270,7 +270,8 @@ public:
 
   //! \brief Dumps the (possibly refined) spline geometry in g2-format.
   //! \param os Output stream to write the geometry data to
-  bool dumpGeometry(std::ostream& os) const;
+  //! \param[in] basis Which basis to dump geometry for (0 = geometry basis)
+  bool dumpGeometry(std::ostream& os, int basis = 0) const;
 
   //! \brief Dumps the primary solution in ASCII format for inspection.
   //! \param[in] psol Primary solution vector
