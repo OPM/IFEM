@@ -180,6 +180,8 @@ public:
   virtual Go::SplineSurface* getBasis(int basis = 1);
   //! \brief Returns the spline surface representing a basis of this patch.
   virtual const Go::SplineSurface* getBasis(int basis = 1) const;
+  //! \brief Returns the spline surface representing the integration basis.
+  virtual const Go::SplineSurface* getItgBasis() const { return surf.get(); }
   //! \brief Copies the parameter domain from the \a other patch.
   virtual void copyParameterDomain(const ASMbase* other);
 

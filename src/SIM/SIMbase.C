@@ -13,7 +13,6 @@
 
 #include "SIMbase.h"
 #include "SIMoptions.h"
-#include "ASMmxBase.h"
 #include "ASMs2DC1.h"
 #ifdef HAS_PETSC
 #include "SAMpatchPETSc.h"
@@ -989,7 +988,7 @@ bool SIMbase::updateGrid (const RealArray& displ)
     Vector locdisp;
     if (this->mixedProblem())
       this->extractPatchSolution(displ,locdisp,pch,
-                                 pch->getNoSpaceDim(),ASMmxBase::itgBasis);
+                                 pch->getNoSpaceDim(),pch->getIntBasis());
     else
       pch->extractNodeVec(displ,locdisp,pch->getNoSpaceDim(),-1);
 
@@ -3228,8 +3227,19 @@ bool SIMbase::setPatchMaterial (size_t patch) const
 }
 
 
-bool SIMbase::addMADOF (unsigned char basis, unsigned char nndof, bool other)
+bool SIMbase::addMADOF (unsigned char nndof, int basis, bool other)
 {
+  if (basis == ASM::INTEGRATION_BASIS)
+    // Ensure all patches use the same integration basis
+    for (const ASMbase* pch : myModel)
+      if (!pch->empty())
+      {
+        if (basis < 0)
+          basis = pch->getIntBasis();
+        else if (basis != pch->getIntBasis())
+          return false; // shouldn't happen, logic error
+      }
+
   int key = basis*65536 + nndof;
   if (extraMADOFs.find(key) != extraMADOFs.end())
     return false; // This MADOF already calculated

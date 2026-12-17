@@ -84,8 +84,6 @@ public:
   }
 
   static MixedType Type; //!< Type of mixed formulation used
-  static char  itgBasis; //!< 1-based index of basis representing the integration elements
-  bool piola = false;    //!< True if last used integrand was Piola mapped
   static bool includeExtra; //!< True to include extra basis (geometry/projection) as FE basis
 
   //! \brief Returns \e true if a mixed basis is continuous across an interface.
@@ -115,13 +113,13 @@ protected:
   //! \param[in] surf The base basis to use
   //! \param[in] type The type of bases to establish
   //! \return Vector with bases
-  static SurfaceVec establishBases(Go::SplineSurface* surf, MixedType type);
+  SurfaceVec establishBases(Go::SplineSurface* surf, MixedType type);
 
   //! \brief Establish mixed bases in 3D.
   //! \param[in] svol The base basis to use
   //! \param[in] type The type of bases to establish
   //! \return Vector with bases
-  static VolumeVec establishBases(Go::SplineVolume* svol, MixedType type);
+  VolumeVec establishBases(Go::SplineVolume* svol, MixedType type);
 
   //! \brief Returns a C^p-1 basis of one degree higher than \a *surf.
   //! \param[in] surf The basis to adjust
@@ -142,6 +140,11 @@ private:
   std::vector<int> MADOF; //!< Matrix of accumulated DOFs for this patch
 
 protected:
+  //! 1-based index of the basis representing the integration elements
+  char itgBasis = 2;
+  //! If \e true, the last Integrand evaluated was Piola-mapped
+  bool piola = false;
+
   //! Number of basis functions per element in each basis
   std::vector<size_t> elem_size;
   //! Total number of basis functions in each basis

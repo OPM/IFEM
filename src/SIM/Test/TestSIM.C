@@ -34,11 +34,10 @@ public:
     REQUIRE(this->createDefaultModel());
     REQUIRE(this->preprocess());
   }
-  virtual ~TestProjectSIM() {}
 
   bool addMixedMADOF(unsigned char basis, unsigned char nndof)
   {
-    return this->addMADOF(basis, nndof);
+    return this->addMADOF(nndof, basis, true);
   }
 
 private:
@@ -87,7 +86,7 @@ TEST_CASE("TestSIM2D.UniqueBoundaryNodes")
   sim.getBoundaryNodes(sim.getUniquePropertyCode("dir",0),vec);
 
   std::sort(vec.begin(), vec.end());
-  REQUIRE(std::unique(vec.begin(), vec.end()) == vec.end());
+  CHECK(std::unique(vec.begin(), vec.end()) == vec.end());
 }
 
 
@@ -114,7 +113,7 @@ TEST_CASE("TestSIM2D.ClosureValues")
   }
 
   SIM2D bad(1);
-  REQUIRE_FALSE(bad.loadXML(model("sideways").c_str()));
+  CHECK_FALSE(bad.loadXML(model("sideways").c_str()));
 }
 
 
@@ -413,7 +412,7 @@ TEST_CASE("TestSIM2D.ProjectSolution")
   size_t n = 1;
   for (size_t j = 0; j < 2; ++j)
     for (size_t i = 0; i < 2; ++i)
-      REQUIRE_THAT(ssol(1, n++), WithinRel(static_cast<Real>(i + j)));
+      CHECK_THAT(ssol(1, n++), WithinRel(static_cast<Real>(i + j)));
 }
 
 
@@ -427,7 +426,7 @@ TEST_CASE("TestSIM2D.ProjectSolutionMixed")
   size_t n = 1;
   for (size_t j = 0; j < 3; ++j)
     for (size_t i = 0; i < 3; ++i)
-      REQUIRE_THAT(ssol(1, n++), WithinRel(i/2.0 + j/2.0));
+      CHECK_THAT(ssol(1, n++), WithinRel(i/2.0 + j/2.0));
 }
 
 
@@ -442,7 +441,7 @@ TEST_CASE("TestSIM3D.ProjectSolution")
   for (size_t k = 0; k < 2; ++k)
     for (size_t j = 0; j < 2; ++j)
       for (size_t i = 0; i < 2; ++i)
-        REQUIRE_THAT(ssol(1, n++), WithinRel(static_cast<Real>(i + j + k)));
+        CHECK_THAT(ssol(1, n++), WithinRel(static_cast<Real>(i + j + k)));
 }
 
 
@@ -457,7 +456,7 @@ TEST_CASE("TestSIM3D.ProjectSolutionMixed")
   for (size_t k = 0; k < 3; ++k)
     for (size_t j = 0; j < 3; ++j)
       for (size_t i = 0; i < 3; ++i)
-        REQUIRE_THAT(ssol(1, n++), WithinRel(i/2.0 + j/2.0 + k/2.0));
+        CHECK_THAT(ssol(1, n++), WithinRel(i/2.0 + j/2.0 + k/2.0));
 }
 
 
@@ -569,9 +568,8 @@ TEST_CASE("TestSIM2D.ElmConnectivites")
         std::sort(neighs[e].begin(), neighs[e].end());
       }
       REQUIRE(neighs[e].size() == r[e].size());
-      for (size_t n = 0; n < neighs[e].size(); ++n) {
-        REQUIRE(neighs[e][n] == r[e][n]);
-      }
+      for (size_t n = 0; n < neighs[e].size(); ++n)
+        CHECK(neighs[e][n] == r[e][n]);
     }
   }
 }
@@ -744,9 +742,8 @@ TEST_CASE("TestSIM3D.ElmConnectivities")
         std::sort(neighs[e].begin(), neighs[e].end());
       }
       REQUIRE(neighs[e].size() == r[e].size());
-      for (size_t n = 0; n < neighs[e].size(); ++n) {
-        REQUIRE(neighs[e][n] == r[e][n]);
-      }
+      for (size_t n = 0; n < neighs[e].size(); ++n)
+        CHECK(neighs[e][n] == r[e][n]);
     }
   }
 }

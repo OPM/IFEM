@@ -72,6 +72,16 @@ LR::LRSplineVolume* ASMu3Dmx::getBasis (int basis)
 }
 
 
+const LR::LRSplineVolume* ASMu3Dmx::getItgBasis () const
+{
+  if (itgBasis < 1)
+    return this->ASMu3D::getBasis(itgBasis);
+
+  size_t basis = itgBasis-1;
+  return basis < m_basis.size() ? m_basis[basis].get() : m_basis.front().get();
+}
+
+
 bool ASMu3Dmx::readBasis (std::istream& is, size_t basis)
 {
   if (basis < 1 || basis > nfx.size())
@@ -196,7 +206,7 @@ bool ASMu3Dmx::generateFEMTopology ()
       std::cerr << "*** Compatible spaces cannot use a linear geometry." << std::endl;
       return false;
     }
-    VolumeVec vvec = ASMmxBase::establishBases(tensorspline, ASMmxBase::Type);
+    VolumeVec vvec = this->establishBases(tensorspline, ASMmxBase::Type);
     for (size_t b = 0; b < vvec.size(); b++)
       m_basis.push_back(std::make_shared<LR::LRSplineVolume>(vvec[b].get()));
 

@@ -64,6 +64,16 @@ Go::SplineSurface* ASMs2Dmx::getBasis (int basis)
 }
 
 
+const Go::SplineSurface* ASMs2Dmx::getItgBasis () const
+{
+  if (itgBasis < 1)
+    return this->ASMs2D::getBasis(itgBasis);
+
+  size_t basis = itgBasis-1;
+  return basis < m_basis.size() ? m_basis[basis].get() : m_basis.front().get();
+}
+
+
 Go::SplineCurve* ASMs2Dmx::getBoundary (int dir, int basis)
 {
   if (dir < -2 || dir == 0 || dir > 2)
@@ -215,7 +225,7 @@ bool ASMs2Dmx::generateFEMTopology ()
       return false;
     }
 
-    m_basis = ASMmxBase::establishBases(surf.get(), ASMmxBase::Type);
+    m_basis = this->establishBases(surf.get(), ASMmxBase::Type);
 
     // we need to project on something that is not one of our bases
     if (!projB) {

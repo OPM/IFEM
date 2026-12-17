@@ -46,6 +46,10 @@ public:
   virtual const Go::SplineSurface* getBasis(int basis = 1) const;
   //! \brief Returns the spline surface representing a basis of this patch.
   virtual Go::SplineSurface* getBasis(int basis = 1);
+  //! \brief Returns the spline surface representing the integration basis.
+  virtual const Go::SplineSurface* getItgBasis() const;
+  //! \brief Returns index of the integration basis for this patch.
+  virtual char getIntBasis() const { return itgBasis; }
 
   //! \brief Returns the spline curve representing a boundary of this patch.
   //! \param[in] dir Parameter direction defining which boundary to return

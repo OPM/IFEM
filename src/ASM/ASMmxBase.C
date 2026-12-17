@@ -21,7 +21,6 @@
 #include <numeric>
 
 
-char ASMmxBase::itgBasis             = 2;
 ASMmxBase::MixedType ASMmxBase::Type = ASMmxBase::FULL_CONT_RAISE_BASIS1;
 bool ASMmxBase::includeExtra         = false;
 

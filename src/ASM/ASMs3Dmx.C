@@ -64,6 +64,16 @@ Go::SplineVolume* ASMs3Dmx::getBasis (int basis)
 }
 
 
+const Go::SplineVolume* ASMs3Dmx::getItgBasis () const
+{
+  if (itgBasis < 1)
+    return this->ASMs3D::getBasis(itgBasis);
+
+  size_t basis = itgBasis-1;
+  return basis < m_basis.size() ? m_basis[basis].get() : m_basis.front().get();
+}
+
+
 Go::SplineSurface* ASMs3Dmx::getBoundary (int dir, int basis)
 {
   if (dir < -3 || dir == 0 || dir > 3)

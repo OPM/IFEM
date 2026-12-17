@@ -118,6 +118,8 @@ public:
   virtual const LR::LRSplineVolume* getBasis(int basis = 1) const;
   //! \brief Returns the spline volume representing a basis of this patch.
   virtual LR::LRSplineVolume* getBasis(int basis = 1);
+  //! \brief Returns the spline surface representing the integration basis.
+  virtual const LR::LRSplineVolume* getItgBasis() const { return lrspline.get(); }
 
 
   // Methods for model generation and refinement

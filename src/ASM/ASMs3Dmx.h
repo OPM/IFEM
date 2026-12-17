@@ -42,11 +42,16 @@ public:
   //! \brief Empty Destructor.
   virtual ~ASMs3Dmx() = default;
 
-  //! \brief Returns the spline surface representing a basis of this patch.
+  //! \brief Returns the spline volume representing a basis of this patch.
   virtual const Go::SplineVolume* getBasis(int basis = 1) const;
-  //! \brief Returns the spline surface representing a basis of this patch.
+  //! \brief Returns the spline volume representing a basis of this patch.
   virtual Go::SplineVolume* getBasis(int basis = 1);
-  //! \brief Returns the spline curve representing a boundary of this patch.
+  //! \brief Returns the spline volume representing the integration basis.
+  const Go::SplineVolume* getItgBasis() const;
+  //! \brief Returns index of the integration basis for this patch.
+  virtual char getIntBasis() const { return itgBasis; }
+
+  //! \brief Returns the spline surface representing a boundary of this patch.
   //! \param[in] dir Parameter direction defining which boundary to return
   //! \param[in] basis The basis to get the boundary for
   virtual Go::SplineSurface* getBoundary(int dir, int basis = 1);

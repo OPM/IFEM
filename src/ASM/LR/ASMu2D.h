@@ -134,6 +134,8 @@ public:
   virtual const LR::LRSplineSurface* getBasis(int basis = 1) const;
   //! \brief Returns the spline surface representing a basis of this patch.
   virtual LR::LRSplineSurface* getBasis(int basis = 1);
+  //! \brief Returns the spline surface representing the integration basis.
+  virtual const LR::LRSplineSurface* getItgBasis() const { return lrspline.get(); }
 
 
   // Methods for model generation and refinement

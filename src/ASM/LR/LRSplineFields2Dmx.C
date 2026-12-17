@@ -121,10 +121,8 @@ bool LRSplineFields2Dmx::gradFE (const ItgPoint& x, Matrix& grad) const
   // Evaluate the basis functions at the given point
   Matrix Xnod, Jac, dNdX;
   const LR::Element* elm;
-  const LR::LRSplineSurface* geo = surf->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = surf->getBasis(1);
-  if (!LRSplineField::evalMapping(*geo,x,elm,Xnod,Jac,dNdX,surf->rational()))
+  if (!LRSplineField::evalMapping(*surf->getItgBasis(),
+                                  x,elm,Xnod,Jac,dNdX,surf->rational()))
     return false;
 
   // Evaluate the gradient of the solution field at the given point
@@ -132,8 +130,8 @@ bool LRSplineFields2Dmx::gradFE (const ItgPoint& x, Matrix& grad) const
   size_t row = 1;
   grad.resize(2,2);
   for (int b : bases) {
-    const LR::LRSplineSurface* basis = surf->getBasis(b);
-    if (!LRSplineField::evalBasis(*basis,x,elm,Xnod,Jac,dNdX,surf->rational()))
+    if (!LRSplineField::evalBasis(*surf->getBasis(b),
+                                  x,elm,Xnod,Jac,dNdX,surf->rational()))
       return false;
 
     size_t i = 1;
@@ -165,18 +163,14 @@ bool LRSplineFields2Dmx::hessianFE (const ItgPoint& x, Matrix3D& H) const
   Matrix Xnod, Jac, dNdX;
   Matrix3D d2NdX2, Hess;
   const LR::Element* elm;
-  const LR::LRSplineSurface* geo = surf->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = surf->getBasis(1);
-  if (!LRSplineField::evalMapping(*geo,x,elm,Xnod,Jac,
+  if (!LRSplineField::evalMapping(*surf->getItgBasis(),x,elm,Xnod,Jac,
                                   dNdX,surf->rational(),&d2NdX2,&Hess))
     return false;
 
   H.resize(2,2,2);
   size_t ofs = 0;
   for (int b : bases) {
-    const LR::LRSplineSurface* basis = surf->getBasis(b);
-    if (!LRSplineField::evalBasis(*basis,x,elm,Xnod,Jac,
+    if (!LRSplineField::evalBasis(*surf->getBasis(b),x,elm,Xnod,Jac,
                                   dNdX,surf->rational(),&d2NdX2,&Hess))
       return false;
 

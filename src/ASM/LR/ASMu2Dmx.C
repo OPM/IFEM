@@ -73,6 +73,16 @@ LR::LRSplineSurface* ASMu2Dmx::getBasis (int basis)
 }
 
 
+const LR::LRSplineSurface* ASMu2Dmx::getItgBasis () const
+{
+  if (itgBasis < 1)
+    return this->ASMu2D::getBasis(itgBasis);
+
+  size_t basis = itgBasis-1;
+  return basis < m_basis.size() ? m_basis[basis].get() : m_basis.front().get();
+}
+
+
 bool ASMu2Dmx::readBasis (std::istream& is, size_t basis)
 {
   if (basis < 1 || basis > nfx.size())
