@@ -61,8 +61,7 @@ class MixedTypeScope
 {
 public:
   //! \brief The constructor sets the type.
-  explicit MixedTypeScope(ASMmxBase::MixedType type)
-    : oldType(ASMmxBase::Type), oldItgBasis(ASMmxBase::itgBasis)
+  explicit MixedTypeScope(ASMmxBase::MixedType type) : oldType(ASMmxBase::Type)
   {
     ASMmxBase::Type = type;
   }
@@ -71,12 +70,10 @@ public:
   ~MixedTypeScope()
   {
     ASMmxBase::Type = oldType;
-    ASMmxBase::itgBasis = oldItgBasis;
   }
 
 private:
   ASMmxBase::MixedType oldType; //!< The type to restore
-  char oldItgBasis; //!< The integration basis to restore
 };
 
 

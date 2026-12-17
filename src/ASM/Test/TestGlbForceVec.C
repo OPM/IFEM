@@ -61,10 +61,8 @@ Vector countingForces (const SAM& sam, int iel)
   REQUIRE(sam.getElmNodes(mnpc,iel));
 
   size_t ndof = 0;
-  for (int inod : mnpc) {
-    auto dofs = sam.getNodeDOFs(inod);
-    ndof += dofs.second-dofs.first+1;
-  }
+  for (int inod : mnpc)
+    ndof += sam.getNoDOFs(inod);
 
   Vector v(ndof);
   std::iota(v.begin(),v.end(),1.0);
@@ -110,7 +108,6 @@ TEST_CASE("TestGlbForceVec.OneComponentToABasis")
   // is, and the pressure nodes give none. Reading two values from a node
   // which has one would take the next node's force for this one's.
   ASMmxBase::Type = ASMmxBase::DIV_COMPATIBLE;
-  ASMmxBase::itgBasis = 3;
   MySIM sim(CharVec{1,1,1});
   const SAM& sam = *sim.getSAM();
   const ASMbase* patch = sim.getPatch(1);

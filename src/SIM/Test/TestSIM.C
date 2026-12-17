@@ -464,7 +464,6 @@ TEST_CASE("TestSIM3D.ProjectSolutionMixed")
 TEST_CASE("TestSIM2D.InjectPatchSolution")
 {
   ASMmxBase::Type = ASMmxBase::REDUCED_CONT_RAISE_BASIS1;
-  ASMmxBase::itgBasis = 2;
   TestProjectSIM<SIM2D> sim({1,1});
   ASMbase* pch = sim.getPatch(1);
 
