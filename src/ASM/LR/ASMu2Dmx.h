@@ -69,13 +69,13 @@ public:
   //! \brief Returns \e true if a basis is continuous across a patch interface.
   //! \param[in] basis 1-based basis index
   virtual bool isContinuousBasis(size_t basis) const
-  { return ASMmxBase::continuousBasis(basis,nsd); }
+  { return this->continuousBasis(basis,nsd); }
 
   //! \brief Returns \e true if a mixed basis is continuous over a boundary.
   //! \param[in] lIndex Local index of the boundary edge or face
   //! \param[in] basis 1-based basis index
   virtual bool isContinuousOverBoundary(int lIndex, size_t basis) const
-  { return ASMmxBase::continuousOverBoundary(lIndex,basis,nsd); }
+  { return this->continuousOverBoundary(lIndex,basis,nsd); }
 
   //! \brief Flags whether the integrand maps this patch with the Piola transform.
   virtual void setPiolaMapped(bool mapped) { piola = mapped; }
@@ -83,7 +83,7 @@ public:
   //! \brief Returns \e true if the DOFs of a basis follow the parametrization.
   //! \param[in] basis 1-based basis index
   virtual bool dofsFollowParametrization(size_t basis) const
-  { return piola && ASMmxBase::compatibleSpace() && basis <= nsd; }
+  { return piola && this->compatibleSpace() && basis <= nsd; }
 
   //! \brief Returns the total number of nodes in this patch.
   virtual size_t getNoNodes(int basis) const;

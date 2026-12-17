@@ -63,9 +63,6 @@ protected:
     //! \param b Basis to use
     BasisFunctionCache(const BasisFunctionCache& cache, int b);
 
-    //! \brief Empty destructor.
-    virtual ~BasisFunctionCache() = default;
-
   protected:
     //! \brief Implementation specific initialization.
     bool internalInit() override;
@@ -97,8 +94,6 @@ public:
   public:
     //! \brief The constructor initialises the reference to current patch.
     explicit InterfaceChecker(const ASMu2D& pch);
-    //! \brief Empty destructor.
-    virtual ~InterfaceChecker() {}
     //! \brief Returns non-zero if the specified element have contributions.
     //! \param[in] iel Element number
     virtual short int hasContribution(int iel, int = -1,
@@ -127,8 +122,6 @@ public:
   ASMu2D(unsigned char n_s = 2, unsigned char n_f = 2);
   //! \brief Copy constructor.
   ASMu2D(const ASMu2D& patch, unsigned char n_f = 0);
-  //! \brief Empty destructor.
-  virtual ~ASMu2D() { geomB = nullptr; }
 
   //! \brief Returns the spline surface representing a basis of this patch.
   virtual const LR::LRSplineSurface* getBasis(int basis = 1) const;

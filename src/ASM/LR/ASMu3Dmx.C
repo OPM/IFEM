@@ -199,40 +199,36 @@ bool ASMu3Dmx::generateFEMTopology ()
     return true;
 
   if (m_basis.empty()) {
-    if (ASMmxBase::compatibleSpace() &&
-        (tensorspline->order(0) < 3 ||
-         tensorspline->order(1) < 3 ||
-         tensorspline->order(2) < 3)) {
-      std::cerr << "*** Compatible spaces cannot use a linear geometry." << std::endl;
+    if (VolumeVec vvec = this->establishBases(tensorspline, ASMmxBase::Type);
+        vvec.empty())
       return false;
-    }
-    VolumeVec vvec = this->establishBases(tensorspline, ASMmxBase::Type);
-    for (size_t b = 0; b < vvec.size(); b++)
+    else for (size_t b = 0; b < vvec.size(); b++)
       m_basis.push_back(std::make_shared<LR::LRSplineVolume>(vvec[b].get()));
 
     std::unique_ptr<Go::SplineVolume> otherBasis;
-    if (!ASMmxBase::compatibleSpace())
+    if (!this->separateGeometryBasis())
       otherBasis.reset(ASMmxBase::adjustBasis(*tensorspline,{SplineUtils::AdjustOp::Raise,
                                                              SplineUtils::AdjustOp::Raise,
                                                              SplineUtils::AdjustOp::Raise}));
 
     // we need to project on something that is not one of our bases
     if (!projB) {
-      if (ASMmxBase::Type == ASMmxBase::REDUCED_CONT_RAISE_BASIS1 ||
-          ASMmxBase::Type == ASMmxBase::REDUCED_CONT_RAISE_BASIS2)
+      if (myType == ASMmxBase::REDUCED_CONT_RAISE_BASIS1 ||
+          myType == ASMmxBase::REDUCED_CONT_RAISE_BASIS2)
         projB = std::make_shared<LR::LRSplineVolume>(otherBasis.get());
-      else if (ASMmxBase::Type == ASMmxBase::SUBGRID)
+      else if (myType == ASMmxBase::SUBGRID)
         projB = m_basis.front();
-      else if (ASMmxBase::compatibleSpace())
+      else if (this->separateGeometryBasis())
         projB = std::make_shared<LR::LRSplineVolume>(tensorspline);
       else // FULL_CONT_RAISE_BASISx
-        projB = m_basis[2-ASMmxBase::itgBasis];
+        projB = m_basis[2-itgBasis];
     }
 
-    if (ASMmxBase::Type == ASMmxBase::SUBGRID) {
+    if (myType == ASMmxBase::SUBGRID) {
       projB2 = refB = std::make_shared<LR::LRSplineVolume>(otherBasis.get());
       geomB = m_basis[1];
-    } else if (ASMmxBase::compatibleSpace())
+    }
+    else if (this->separateGeometryBasis())
       geomB = refB = projB;
     else {
       refB = projB;
@@ -240,9 +236,10 @@ bool ASMu3Dmx::generateFEMTopology ()
     }
 
     if (ASMmxBase::includeExtra)
-      switch (ASMmxBase::Type) {
+      switch (myType) {
         case ASMmxBase::DIV_COMPATIBLE:
         case ASMmxBase::CURL_COMPATIBLE:
+        case ASMmxBase::LOWER_ORDER:
         case ASMmxBase::REDUCED_CONT_RAISE_BASIS1:
         case ASMmxBase::REDUCED_CONT_RAISE_BASIS2:
           m_basis.push_back(std::static_pointer_cast<LR::LRSplineVolume>(projB)); break;
@@ -341,7 +338,7 @@ bool ASMu3Dmx::integrate (Integrand& integrand,
   piola = piolaType != 0;
 
   if (myCache.empty()) {
-    myCache.emplace_back(std::make_unique<BasisFunctionCache>(*this, ASMmxBase::Type != SUBGRID));
+    myCache.emplace_back(std::make_unique<BasisFunctionCache>(*this, myType != SUBGRID));
     const BasisFunctionCache& c = static_cast<const BasisFunctionCache&>(*myCache.front());
     for (size_t b = 2; b <= this->getNoBasis(); ++b)
       myCache.emplace_back(std::make_unique<BasisFunctionCache>(c,b));
@@ -866,7 +863,7 @@ bool ASMu3Dmx::evalSolutionPiola (Matrix& sField, const Vector& locSol,
     J.multiply(Xnod, bf.dNdu);
     // A curl-compatible space is mapped covariantly, others contravariantly
     const Matrix* P = &fe.P_contra.N;
-    if (ASMmxBase::Type == ASMmxBase::CURL_COMPATIBLE) {
+    if (myType == ASMmxBase::CURL_COMPATIBLE) {
       Matrix Ji(J);
       Ji.inverse();
       fe.covariantPiolaBasis(Ji);
@@ -1004,15 +1001,15 @@ bool ASMu3Dmx::refine (const LR::RefineData& prm, Vectors& sol)
 
   if (doRefine(prm, this->getBasis(ASM::REFINEMENT_BASIS))) {
     size_t mult2b = m_basis.size();
-    if (ASMmxBase::Type == REDUCED_CONT_RAISE_BASIS1)
+    if (myType == REDUCED_CONT_RAISE_BASIS1)
       mult2b = 0;
-    else if (ASMmxBase::Type == REDUCED_CONT_RAISE_BASIS2)
+    else if (myType == REDUCED_CONT_RAISE_BASIS2)
       mult2b = 1;
     for (size_t j = 0; j < m_basis.size(); ++j)
       this->copyRefinement(m_basis[j].get(), j == mult2b ? 2 : 1);
 
     // Uniformly refine to find basis 1
-    if (ASMmxBase::Type == ASMmxBase::SUBGRID) {
+    if (myType == ASMmxBase::SUBGRID) {
       m_basis[0].reset(this->getBasis(ASM::REFINEMENT_BASIS)->copy());
       projB = m_basis.front();
       size_t nFunc = refB->nBasisFunctions();
@@ -1089,7 +1086,7 @@ void ASMu3Dmx::generateThreadGroups (const Integrand& integrand, bool silence,
                                      bool ignoreGlobalLM)
 {
   int p1 = 0;
-  if (ASMmxBase::compatibleSpace())
+  if (this->compatibleSpace())
     threadBasis = this->getBasis(4);
   else
     for (size_t i = 1; i <= m_basis.size(); ++i)
@@ -1099,14 +1096,15 @@ void ASMu3Dmx::generateThreadGroups (const Integrand& integrand, bool silence,
       }
 
   std::vector<LR::LRSpline*> secConstraint;
-  if (ASMmxBase::Type == ASMmxBase::SUBGRID ||
-      ASMmxBase::Type == REDUCED_CONT_RAISE_BASIS1) {
+  if (myType == ASMmxBase::SUBGRID ||
+      myType == REDUCED_CONT_RAISE_BASIS1) {
     secConstraint = {this->getBasis(2)};
     if (ASMmxBase::includeExtra)
       secConstraint.push_back(this->getBasis(3));
-  } if (ASMmxBase::Type == REDUCED_CONT_RAISE_BASIS2)
+  }
+  else if (myType == REDUCED_CONT_RAISE_BASIS2)
     secConstraint = {this->getBasis(1)};
-  if (ASMmxBase::compatibleSpace()) {
+  else if (this->compatibleSpace()) {
     secConstraint = {this->getBasis(1),this->getBasis(2),this->getBasis(3)};
     if (ASMmxBase::includeExtra)
       secConstraint.push_back(this->getBasis(5));
@@ -1140,7 +1138,7 @@ void ASMu3Dmx::generateThreadGroups (const Integrand& integrand, bool silence,
 void ASMu3Dmx::remapErrors (RealArray& errors,
                             const RealArray& origErr, bool elemErrors) const
 {
-  const LR::LRSplineVolume* geo = this->getBasis(ASMmxBase::itgBasis);
+  const LR::LRSplineVolume* geo = this->getBasis(itgBasis);
   for (const LR::Element* elm : geo->getAllElements()) {
     int rEl = refB->getElementContaining(elm->midpoint());
     if (elemErrors)

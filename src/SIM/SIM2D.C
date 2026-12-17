@@ -15,6 +15,7 @@
 #include "ModelGenerator.h"
 #include "IntegrandBase.h"
 #include "ASMs2DC1.h"
+#include "ASMmxBase.h"
 #include "ImmersedBoundaries.h"
 #include "FieldFunctions.h"
 #include "Functions.h"
@@ -782,7 +783,8 @@ ASMbase* SIM2D::readPatch (std::istream& isp, int pchInd, const CharVec& unf,
                            const char* whiteSpace) const
 {
   const CharVec& uunf = unf.empty() ? nf : unf;
-  bool isMixed = uunf.size() > 1 && uunf[1] > 0;
+  bool isMixed = (uunf.size() > 1 && uunf[1] > 0) ||
+                 ASMmxBase::Type == ASMmxBase::LOWER_ORDER;
   ASMbase* pch = ASM2D::create(opt.discretization,nsd,uunf,isMixed);
   if (pch)
   {

@@ -58,9 +58,6 @@ protected:
     //! \param b Basis to use
     BasisFunctionCache(const BasisFunctionCache& cache, int b);
 
-    //! \brief Empty destructor.
-    virtual ~BasisFunctionCache() = default;
-
   protected:
     //! \brief Implementation specific initialization.
     bool internalInit() override;
@@ -111,8 +108,6 @@ public:
   explicit ASMu3D(unsigned char n_f = 3);
   //! \brief Copy constructor.
   ASMu3D(const ASMu3D& patch, unsigned char n_f = 0);
-  //! \brief Empty destructor.
-  virtual ~ASMu3D() {}
 
   //! \brief Returns the spline volume representing a basis of this patch.
   virtual const LR::LRSplineVolume* getBasis(int basis = 1) const;
@@ -120,6 +115,8 @@ public:
   virtual LR::LRSplineVolume* getBasis(int basis = 1);
   //! \brief Returns the spline surface representing the integration basis.
   virtual const LR::LRSplineVolume* getItgBasis() const { return lrspline.get(); }
+  //! \brief Returns \e true if this patch uses a covariant basis.
+  virtual bool hasCovariantBasis() const { return false; }
 
 
   // Methods for model generation and refinement
