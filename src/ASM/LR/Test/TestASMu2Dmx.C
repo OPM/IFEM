@@ -17,6 +17,13 @@
 #include "Test/ASM2DmxTests.h"
 
 #include "Catch2Support.h"
+#include "ExprFunctions.h"
+#include "IntegrandBase.h"
+
+#include "LRSpline/Basisfunction.h"
+#include "LRSpline/LRSplineSurface.h"
+
+#include <sstream>
 
 
 namespace {
@@ -184,6 +191,13 @@ const char* squareRT_2 =
   "[0, 1] x 1 (3)\n"
   "# Elements:\n"
   "0 [2] : (0, 0) x (1, 1)    {0, 1, 2, 3, 4, 5}\n";
+
+//! \brief An integrand for the thread groups of a projection, which uses none.
+class NoIntegrand : public IntegrandBase
+{
+public:
+  NoIntegrand() : IntegrandBase(2) {}
+};
 
 }
 
@@ -399,4 +413,112 @@ TEST_CASE("TestASMu2Dmx.AddInterfaceElms")
 TEST_CASE("TestASMu2Dmx.SolutionTransfer")
 {
   ASMumxTests<ASMmxuSquare>::SolutionTransfer();
+}
+
+
+TEST_CASE("TestASMu2Dmx.Evaluate")
+{
+  // A linear function is in both bases of the Taylor-Hood pair, so its
+  // projection onto either reproduces it
+  ASMmxBase::Type = ASMmxBase::REDUCED_CONT_RAISE_BASIS1;
+  ASMbase::resetNumbering();
+  ASMmxuSquare pch({2,1});
+  REQUIRE(pch.uniformRefine(0, 1));
+  REQUIRE(pch.uniformRefine(1, 1));
+  REQUIRE(pch.generateFEMTopology());
+
+  const EvalFunction f("1.0+2.0*x+3.0*y");
+  const int basis = GENERATE(1,2);
+  CAPTURE(basis);
+
+  RealArray vec;
+  REQUIRE(pch.evaluate(&f, vec, basis, 0.0));
+  REQUIRE(vec.size() == pch.getNoNodes(basis));
+
+  // On the unit square the control points of the bases are their Greville
+  // points, where the coefficients of a linear function are its values
+  for (const LR::Basisfunction* b : pch.getBasis(basis)->getAllBasisfunctions())
+  {
+    const Vec3 X(b->cp(0), b->cp(1));
+    REQUIRE_THAT(vec[b->getId()], WithinAbs(f(X), 1.0e-12));
+  }
+
+  // The projection leaves the numbering of the patches generated after it
+  ASMmxuSquare next({2,1});
+  REQUIRE(next.generateFEMTopology());
+  REQUIRE(next.getNodeID(1) == static_cast<int>(pch.getNoNodes(0)) + 1);
+  REQUIRE(next.getElmID(1) == static_cast<int>(pch.getNoElms()) + 1);
+}
+
+
+TEST_CASE("TestASMu2Dmx.EvaluateQuadrature")
+{
+  // A quartic function is projected with the quadrature of the mixed patch,
+  // as a single-basis patch on the same basis with the same quadrature does
+  ASMmxBase::Type = ASMmxBase::REDUCED_CONT_RAISE_BASIS1;
+  ASMbase::resetNumbering();
+  ASMmxuSquare pch({2,1});
+  REQUIRE(pch.uniformRefine(0, 1));
+  REQUIRE(pch.uniformRefine(1, 1));
+  REQUIRE(pch.generateFEMTopology());
+  pch.setGauss(4);
+
+  const EvalFunction f("x*x*x*x+y*y*y*y");
+  const int basis = GENERATE(1,2);
+  CAPTURE(basis);
+
+  RealArray vec;
+  REQUIRE(pch.evaluate(&f, vec, basis, 0.0));
+
+  std::stringstream str;
+  str << *pch.getBasis(basis);
+  ASMu2D ref(2,1);
+  REQUIRE(ref.read(str));
+  REQUIRE(ref.generateFEMTopology());
+  ref.setGauss(4);
+  static_cast<ASMbase&>(ref).generateThreadGroups(NoIntegrand(),true,false);
+
+  RealArray refVec;
+  REQUIRE(ref.evaluate(&f, refVec, 1, 0.0));
+  REQUIRE(vec.size() == refVec.size());
+  for (size_t i = 0; i < vec.size(); ++i)
+    REQUIRE_THAT(vec[i], WithinAbs(refVec[i], 1.0e-12));
+}
+
+
+TEST_CASE("TestASMu2Dmx.EvaluateRational")
+{
+  // A quarter of an annulus, which is rational in the angular direction
+  const char* annulus =
+    "200 1 0 0\n2 1\n"
+    "2 2\n0 0 1 1\n"
+    "3 3\n0 0 0 1 1 1\n"
+    "1 0 1\n2 0 1\n"
+    "0.7071067811865476 0.7071067811865476 0.7071067811865476\n"
+    "1.4142135623730951 1.4142135623730951 0.7071067811865476\n"
+    "0 1 1\n0 2 1\n";
+
+  // The radius is linear in the radial parameter, and thereby in both bases
+  // of the Taylor-Hood pair where these are rational as the geometry is
+  ASMmxBase::Type = ASMmxBase::REDUCED_CONT_RAISE_BASIS1;
+  ASMbase::resetNumbering();
+  ASMu2Dmx pch(2,{2,1});
+  std::stringstream geo(annulus);
+  REQUIRE(pch.read(geo));
+  REQUIRE(pch.uniformRefine(1, 1));
+  REQUIRE(pch.generateFEMTopology());
+
+  const EvalFunction f("sqrt(x*x+y*y)");
+  const int basis = GENERATE(1,2);
+  CAPTURE(basis);
+
+  RealArray vec;
+  REQUIRE(pch.evaluate(&f, vec, basis, 0.0));
+  REQUIRE(vec.size() == pch.getNoNodes(basis));
+
+  // The radius is one plus the radial parameter, whose coefficients are
+  // the Greville points
+  for (const LR::Basisfunction* b : pch.getBasis(basis)->getAllBasisfunctions())
+    REQUIRE_THAT(vec[b->getId()],
+                 WithinAbs(1.0 + b->getGrevilleParameter()[0], 1.0e-12));
 }

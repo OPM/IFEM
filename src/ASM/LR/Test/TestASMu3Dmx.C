@@ -14,8 +14,13 @@
 #include "ASMumxTests.h"
 
 #include "Catch2Support.h"
+#include "ExprFunctions.h"
+#include "IntegrandBase.h"
 
+#include "LRSpline/Basisfunction.h"
 #include "LRSpline/LRSplineVolume.h"
+
+#include <sstream>
 
 
 namespace {
@@ -432,6 +437,13 @@ const char* cubeRT_3 =
   "# Elements:\n"
   "0 [3] : (0, 0, 0) x (1, 1, 1)    {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}\n";
 
+//! \brief An integrand for the thread groups of a projection, which uses none.
+class NoIntegrand : public IntegrandBase
+{
+public:
+  NoIntegrand() : IntegrandBase(3) {}
+};
+
 }
 
 
@@ -640,4 +652,76 @@ TEST_CASE("TestASMu3Dmx.WriteTH")
 TEST_CASE("TestASMu3Dmx.SolutionTransfer")
 {
   ASMumxTests<ASMmxuCube>::SolutionTransfer();
+}
+
+
+TEST_CASE("TestASMu3Dmx.Evaluate")
+{
+  // A linear function is in both bases of the Taylor-Hood pair, so its
+  // projection onto either reproduces it
+  ASMmxBase::Type = ASMmxBase::REDUCED_CONT_RAISE_BASIS1;
+  ASMbase::resetNumbering();
+  ASMmxuCube pch({3,1});
+  REQUIRE(pch.uniformRefine(0, 1));
+  REQUIRE(pch.uniformRefine(1, 1));
+  REQUIRE(pch.uniformRefine(2, 1));
+  REQUIRE(pch.generateFEMTopology());
+
+  const EvalFunction f("1.0+2.0*x+3.0*y-z");
+  const int basis = GENERATE(1,2);
+  CAPTURE(basis);
+
+  RealArray vec;
+  REQUIRE(pch.evaluate(&f, vec, basis, 0.0));
+  REQUIRE(vec.size() == pch.getNoNodes(basis));
+
+  // On the unit cube the control points of the bases are their Greville
+  // points, where the coefficients of a linear function are its values
+  for (const LR::Basisfunction* b : pch.getBasis(basis)->getAllBasisfunctions())
+  {
+    const Vec3 X(b->cp(0), b->cp(1), b->cp(2));
+    REQUIRE_THAT(vec[b->getId()], WithinAbs(f(X), 1.0e-12));
+  }
+
+  // The projection leaves the numbering of the patches generated after it
+  ASMmxuCube next({3,1});
+  REQUIRE(next.generateFEMTopology());
+  REQUIRE(next.getNodeID(1) == static_cast<int>(pch.getNoNodes(0)) + 1);
+  REQUIRE(next.getElmID(1) == static_cast<int>(pch.getNoElms()) + 1);
+}
+
+
+TEST_CASE("TestASMu3Dmx.EvaluateQuadrature")
+{
+  // A quartic function is projected with the quadrature of the mixed patch,
+  // as a single-basis patch on the same basis with the same quadrature does
+  ASMmxBase::Type = ASMmxBase::REDUCED_CONT_RAISE_BASIS1;
+  ASMbase::resetNumbering();
+  ASMmxuCube pch({3,1});
+  REQUIRE(pch.uniformRefine(0, 1));
+  REQUIRE(pch.uniformRefine(1, 1));
+  REQUIRE(pch.uniformRefine(2, 1));
+  REQUIRE(pch.generateFEMTopology());
+  pch.setGauss(4);
+
+  const EvalFunction f("x*x*x*x+y*y*y*y+z*z*z*z");
+  const int basis = GENERATE(1,2);
+  CAPTURE(basis);
+
+  RealArray vec;
+  REQUIRE(pch.evaluate(&f, vec, basis, 0.0));
+
+  std::stringstream str;
+  str << *pch.getBasis(basis);
+  ASMu3D ref(1);
+  REQUIRE(ref.read(str));
+  REQUIRE(ref.generateFEMTopology());
+  ref.setGauss(4);
+  static_cast<ASMbase&>(ref).generateThreadGroups(NoIntegrand(),true,false);
+
+  RealArray refVec;
+  REQUIRE(ref.evaluate(&f, refVec, 1, 0.0));
+  REQUIRE(vec.size() == refVec.size());
+  for (size_t i = 0; i < vec.size(); ++i)
+    REQUIRE_THAT(vec[i], WithinAbs(refVec[i], 1.0e-12));
 }
