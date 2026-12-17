@@ -15,6 +15,7 @@
 #include "ASMuSquare.h"
 
 #include "Test/ASM2DmxTests.h"
+#include "Test/MixedJumpIntegrand.h"
 
 #include <LRSpline/Element.h>
 #include <LRSpline/LRSplineSurface.h>
@@ -187,6 +188,47 @@ const char* squareRT_2 =
   "[0, 1] x 1 (3)\n"
   "# Elements:\n"
   "0 [2] : (0, 0) x (1, 1)    {0, 1, 2, 3, 4, 5}\n";
+
+
+/*!
+  \brief Integrates the squared jump of the normal flux of a Piola mapped
+  field, constant in the reference coordinates, over the element interfaces.
+*/
+
+class FluxJumpIntegrand : public MixedJumpIntegrand
+{
+public:
+  //! \brief The constructor sets the number of spatial dimensions.
+  FluxJumpIntegrand() : MixedJumpIntegrand(2) {}
+
+  //! \brief Returns the integrand type.
+  int getIntegrandType() const override
+  {
+    return INTERFACE_TERMS | CONTRAVARIANT;
+  }
+
+  using MixedJumpIntegrand::evalBouMx;
+  //! \brief Evaluates the jump of the normal flux at an interface point.
+  bool evalBouMx(LocalIntegral& elmInt, const MxFiniteElement& fe1,
+                 const MxFiniteElement& fe2,
+                 const Vec3&, const Vec3& normal) const override
+  {
+    // The field is one in the first reference direction on both sides
+    double jump = 0.0;
+    for (const MxFiniteElement* fe : { &fe1, &fe2 })
+    {
+      Vector c(fe->P_contra.N.cols());
+      for (size_t i = 1; i <= fe->basis(1).size(); i++)
+        c(i) = 1.0;
+      const Vector v = fe->P_contra.N * c;
+      for (size_t k = 1; k <= v.size(); k++)
+        jump += (fe == &fe1 ? 1.0 : -1.0) * v(k)*normal[k-1];
+    }
+
+    static_cast<ElmMats&>(elmInt).b[0](1) += jump*jump*fe1.detJxW;
+    return true;
+  }
+};
 
 }
 
@@ -449,6 +491,84 @@ TEST_CASE("TestASMu2Dmx.InterfaceChecker")
     if (el->vmax() < 1.0) status |= 8;
     CHECK(iChk.hasContribution(el->getId()+1) == status);
   }
+
+  ASMmxBase::Type = oldType;
+}
+
+
+TEST_CASE("TestASMu2Dmx.InterfaceFlux")
+{
+  // A div-compatible pair carries the normal flux of a field unbroken over
+  // the element edges, also on a geometry which is not affine, when both
+  // sides are evaluated at the same point
+  const ASMmxBase::MixedType oldType = ASMmxBase::Type;
+  ASMmxBase::Type = ASMmxBase::DIV_COMPATIBLE;
+
+  // The geometry X = (u, (1+u)*v)
+  std::istringstream is("200 1 0 0\n2 0\n"
+                        "2 2\n0 0 1 1\n2 2\n0 0 1 1\n"
+                        "0 0\n1 0\n0 1\n1 2\n");
+  ASMbase::resetNumbering();
+  ASMu2Dmx pch(2,{1,1,1});
+  REQUIRE(pch.read(is));
+  REQUIRE(pch.raiseOrder(1,1));
+  REQUIRE(pch.uniformRefine(0,1));
+  REQUIRE(pch.uniformRefine(1,1));
+  REQUIRE(pch.generateFEMTopology());
+  pch.setGauss(3);
+
+  FluxJumpIntegrand itg;
+  ElementValues jumps;
+  REQUIRE(pch.integrate(itg,jumps,TimeDomain(),ASMu2D::InterfaceChecker(pch)));
+  REQUIRE(jumps.values.size() == pch.getNoElms());
+  for (const std::pair<const int,double>& elm : jumps.values)
+  {
+    INFO("element " << elm.first);
+    REQUIRE(elm.second < 1e-24);
+  }
+
+  ASMmxBase::Type = oldType;
+}
+
+
+TEST_CASE("TestASMu2Dmx.InterfacePoints")
+{
+  // Both sides of an interface have their own global element number and
+  // local coordinates, also where an element has several neighbors along
+  // an edge, on a patch numbered after another one
+  const ASMmxBase::MixedType oldType = ASMmxBase::Type;
+  ASMmxBase::Type = ASMmxBase::FULL_CONT_RAISE_BASIS1;
+
+  ASMbase::resetNumbering();
+  ASMmxuSquare first({1,1});
+  REQUIRE(first.uniformRefine(0,3));
+  REQUIRE(first.uniformRefine(1,3));
+  REQUIRE(first.generateFEMTopology());
+
+  ASMmxuSquare pch({1,1});
+  REQUIRE(pch.uniformRefine(0,1));
+  REQUIRE(pch.uniformRefine(1,2));
+  REQUIRE(pch.generateFEMTopology());
+
+  IntSet functions;
+  pch.getFunctionsForElements(functions,{0,5},false);
+  LR::RefineData prm(true);
+  prm.options = { 10, 1, 2 };
+  prm.elements.assign(functions.begin(),functions.end());
+  Vectors sol;
+  REQUIRE(pch.refine(prm,sol));
+  REQUIRE(pch.generateFEMTopology());
+  pch.setGauss(2);
+
+  const LR::LRSplineSurface* itg = pch.getBasis(ASM::INTEGRATION_BASIS);
+  REQUIRE(pch.getNoElms() > 6);
+  checkInterfacePoints(pch,ASMu2D::InterfaceChecker(pch),
+                       [itg](int iel, double* ub)
+                       {
+                         const LR::Element* el = itg->getElement(iel-1);
+                         ub[0] = el->umin(); ub[1] = el->umax();
+                         ub[2] = el->vmin(); ub[3] = el->vmax();
+                       },-1.0);
 
   ASMmxBase::Type = oldType;
 }

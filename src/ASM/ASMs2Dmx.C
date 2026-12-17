@@ -862,6 +862,11 @@ double ASMs2Dmx::evalBoundaryPoint (int iel, short int lIndex,
   fe.u = t1 == 1 ? ub[edgeDir < 0 ? 0 : 1] : par;
   fe.v = t1 == 1 ? par : ub[edgeDir < 0 ? 2 : 3];
 
+  // The local element coordinates of the point, in [-1,1]
+  const double xn = edgeDir < 0 ? -1.0 : 1.0;
+  fe.xi  = t1 == 1 ? xn : 2.0*s - 1.0;
+  fe.eta = t1 == 1 ? 2.0*s - 1.0 : xn;
+
   const size_t nB = m_basis.size();
   BasisValues bfs(nB + separateGeometry);
   for (size_t b = 1; b <= nB; b++)
@@ -921,12 +926,6 @@ bool ASMs2Dmx::integrate (Integrand& integrand,
   if (!surf) return true; // silently ignore empty patches
   if (!myElms.empty() && myElms.front() == -1) return true;
 
-  if (this->getBasis(ASM::GEOMETRY_BASIS) != surf.get())
-  {
-    std::cerr <<" *** Jump integration not implemented for a separate geometry basis."
-              << std::endl;
-    return false;
-  }
   if (!(integrand.getIntegrandType() & Integrand::INTERFACE_TERMS))
     return true; // silently ignore if no interface terms
   else if (integrand.getIntegrandType() & Integrand::NORMAL_DERIVS)
@@ -949,20 +948,19 @@ bool ASMs2Dmx::integrate (Integrand& integrand,
   const double* wg = GaussQuadrature::getWeight(nGauss);
   if (!xg || !wg) return false;
 
+  const int piola = integrand.getIntegrandType() & Integrand::PIOLA_MAPPING;
+  const bool corners = integrand.getIntegrandType() & Integrand::ELEMENT_CORNERS;
+
   const int p1 = surf->order_u();
   const int p2 = surf->order_v();
   const int n1 = surf->numCoefs_u();
   const int n2 = surf->numCoefs_v();
-  const size_t nB = m_basis.size();
 
-  std::vector<size_t> elem_sizes2(elem_size);
-  std::copy(elem_size.begin(),elem_size.end(),std::back_inserter(elem_sizes2));
-
-  MxFiniteElement fe(elem_sizes2);
-  Matrix        Xnod, Xnod2, Jac;
-  Vec4          X(nullptr,time.t);
-  Vec3          normal;
-  double        u[2], v[2];
+  // Each element of an interface is evaluated by itself, as on a boundary
+  MxFiniteElement fe1(elem_size), fe2(elem_size);
+  Matrix          Xnod1, Xnod2, Jac1, Jac2;
+  Vec3            normal, normal2, X1, X2;
+  Vec4            X(nullptr,time.t);
 
 
   // === Assembly loop over all elements in the patch ==========================
@@ -971,36 +969,30 @@ bool ASMs2Dmx::integrate (Integrand& integrand,
   for (int i2 = p2; i2 <= n2; i2++)
     for (int i1 = p1; i1 <= n1; i1++, iel++)
     {
-      if ((fe.age = this->getAge(iel,time.t)) < 0.0)
+      if ((fe1.age = this->getAge(iel,time.t)) < 0.0)
         continue; // zero-area or inactive element
 
       if (!this->isElementInPartition(iel))
         continue; // this element is in the partition of another process
 
-      fe.idx = firstEl + iel;
-      fe.iel = abs(MLGE[iel]);
+      fe1.idx = firstEl + iel;
+      fe1.iel = abs(MLGE[iel]);
 
       short int status = iChk.hasContribution(iel,i1,i2);
       if (!status) continue; // no interface contributions for this element
 
 #if SP_DEBUG > 3
-      std::cout <<"\n\nIntegrating interface terms for element "<< fe.iel
+      std::cout <<"\n\nIntegrating interface terms for element "<< fe1.iel
                 << std::endl;
 #endif
 
-      // Set up control point (nodal) coordinates for current element
-      if (!this->getElementCoordinates(Xnod,1+iel)) return false;
-
-      // Compute parameter values of the element edges
-      this->getElementBorders(i1-1,i2-1,u,v);
-
-      if (integrand.getIntegrandType() & Integrand::ELEMENT_CORNERS)
-        fe.h = this->getElementCorners(i1-1,i2-1,fe.XC);
+      if (corners)
+        fe1.h = this->getElementCorners(i1-1,i2-1,fe1.XC);
 
       // Initialize element quantities
-      LocalIntegral* A = integrand.getLocalIntegral(elem_size,fe.iel);
-      bool ok = integrand.initElement(MNPC[iel],fe,elem_size,nb,*A);
-      size_t origSize = A->vec.size();
+      LocalIntegral* A = integrand.getLocalIntegral(elem_size,fe1.iel);
+      bool ok = integrand.initElement(MNPC[iel],fe1,elem_size,nb,*A);
+      const Vectors vec1(A->vec); // the vectors of this element
 
       // Loop over the element edges with contributions
       int bit = 8;
@@ -1009,93 +1001,76 @@ bool ASMs2Dmx::integrate (Integrand& integrand,
         {
           // Find the parametric direction of the edge normal {-2,-1, 1, 2}
           const int edgeDir = (iedge+1)/((iedge%2) ? -2 : 2);
-          const int t1 = abs(edgeDir);   // Tangent direction normal to the edge
-          const int t2 = 3-abs(edgeDir); // Tangent direction along the edge
+          const int t1 = abs(edgeDir); // Tangent direction normal to the edge
 
-          int kel = iel;
+          // The neighbor element, and its edge facing this one
+          int kel = iel, i1n = i1, i2n = i2;
           if (t1 == 1)
-            kel += iedge > 1  ? 1 : -1;
+          {
+            kel += iedge > 1 ? 1 : -1;
+            i1n += iedge > 1 ? 1 : -1;
+          }
           else
+          {
             kel += iedge > 3 ? n1-p1+1 : -(n1-p1+1);
+            i2n += iedge > 3 ? 1 : -1;
+          }
+          const int kedge = iedge%2 ? iedge+1 : iedge-1;
+
+          fe2.idx = firstEl + kel;
+          fe2.iel = abs(MLGE[kel]);
+          fe2.age = this->getAge(kel,time.t);
+          if (corners)
+            fe2.h = this->getElementCorners(i1n-1,i2n-1,fe2.XC);
 
           // initialize neighbor element
-          LocalIntegral* A_neigh = integrand.getLocalIntegral(elem_size,kel+1);
-          ok = integrand.initElement(MNPC[kel],fe,elem_size,nb,*A_neigh);
-          if (!A_neigh->vec.empty()) {
-            A->vec.resize(origSize+A_neigh->vec.size());
-            std::copy(A_neigh->vec.begin(), A_neigh->vec.end(), A->vec.begin()+origSize);
-          }
+          LocalIntegral* A_neigh = integrand.getLocalIntegral(elem_size,fe2.iel);
+          ok = integrand.initElement(MNPC[kel],fe2,elem_size,nb,*A_neigh);
+          // The vectors of the neighbor follow those of this element
+          ok = ok && integrand.initElementIfc(vec1,A_neigh->vec,*A);
           A_neigh->destruct();
-
-          // The neighbor's own coordinates map its basis function derivatives
-          if (!this->getElementCoordinates(Xnod2,1+kel))
-            ok = false;
-
-          // Get element edge length in the parameter space
-          double dS = 0.5*this->getParametricLength(1+iel,t2);
-          if (dS < 0.0) // topology error (probably logic error)
-            ok = false;
           if (!ok) break;
 
           // --- Integration loop over all Gauss points along the edge ---------
 
-          for (int i = 0; i < nGauss; i++)
+          for (int i = 0; i < nGauss && ok; i++)
           {
-            // Local element coordinates and parameter values
-            // of current integration point
-            if (t1 == 1)
+            // Both elements are evaluated at the same point of the edge,
+            // each from its own side of it
+            const double s = 0.5*(xg[i] + 1.0);
+            const double dS = this->evalBoundaryPoint(1+iel,iedge,s,0.0,fe1,
+                                                      Xnod1,Jac1,normal,X1,
+                                                      piola);
+            if (dS < 0.0 ||
+                this->evalBoundaryPoint(1+kel,kedge,s,0.0,fe2,
+                                        Xnod2,Jac2,normal2,X2,piola) < 0.0)
             {
-              fe.xi = edgeDir;
-              fe.eta = xg[i];
-              fe.u = edgeDir > 0 ? u[1] : u[0];
-              fe.v = 0.5*((v[1]-v[0])*xg[i] + v[1]+v[0]);
-              fe.p = p1 - 1;
-            }
-            else
-            {
-              fe.xi = xg[i];
-              fe.eta = edgeDir/2;
-              fe.u = 0.5*((u[1]-u[0])*xg[i] + u[1]+u[0]);
-              fe.v = edgeDir > 0 ? v[1] : v[0];
-              fe.p = p2 - 1;
-            }
-
-            // Fetch basis function derivatives at current integration point
-            BasisValues bfs(2*nB);
-            for (size_t b = 1; b <= nB; b++) {
-              Go::BasisDerivsSf spline;
-              this->getBasis(b)->computeBasis(fe.u,fe.v,spline,edgeDir < 0);
-              SplineUtils::extractBasis(spline,fe.basis(b),bfs[b-1].dNdu);
-              this->getBasis(b)->computeBasis(fe.u,fe.v,spline,edgeDir > 0);
-              SplineUtils::extractBasis(spline,fe.basis(nB+b),bfs[nB+b-1].dNdu);
-            }
-
-            // Compute basis function derivatives and the edge normal
-            if (fe.Jacobian(Jac,normal,Xnod,itgBasis,bfs,t1,t2,nB,&Xnod2) < 0.0)
               ok = false;
-
-            if (edgeDir < 0) normal *= -1.0;
+              break;
+            }
+            fe1.p = fe2.p = (t1 == 1 ? p1 : p2) - 1;
 
             // Cartesian coordinates of current integration point
-            X.assign(Xnod * fe.basis(itgBasis));
+            X.assign(X1);
 
             // Integration point weight
-            fe.detJxW *= dS*wg[i];
+            fe1.detJxW = dS*0.5*wg[i];
             if (integrand.isAxiSymmetric())
-              fe.detJxW *= 2.0*M_PI*X.x;
+              fe1.detJxW *= 2.0*M_PI*X.x;
+            fe2.detJxW = fe1.detJxW;
 
             // Evaluate the integrand and accumulate element contributions
-            if (ok && !integrand.evalIntMx(*A,fe,time,X,normal))
+            if (!integrand.evalBouMx(*A,fe1,fe2,time,X,normal))
               ok = false;
           }
         }
 
       // Finalize the element quantities
-      if (ok && !integrand.finalizeElement(*A,fe,time))
+      if (ok && !integrand.finalizeElement(*A,fe1,time))
         ok = false;
 
       // Assembly of global system integral
-      if (ok && !glInt.assemble(A->ref(),fe.iel))
+      if (ok && !glInt.assemble(A->ref(),fe1.iel))
         ok = false;
 
       A->destruct();

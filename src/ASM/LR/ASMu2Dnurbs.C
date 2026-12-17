@@ -154,10 +154,15 @@ void ASMu2D::computeBasisNurbs (double u, double v,
 {
   PROFILE3("ASMu2D::compBasisN(1)");
 
-  const LR::Element* el = spline.getElement(iel);
-
   Go::BasisDerivsSf tmp;
   spline.computeBasis(u,v,tmp,iel);
+  ASMu2D::rationalBasis(tmp,spline.getElement(iel),bas);
+}
+
+
+void ASMu2D::rationalBasis (const Go::BasisDerivsSf& tmp,
+                            const LR::Element* el, Go::BasisDerivsSf& bas)
+{
   Vector w; w.reserve(tmp.basisValues.size());
   for (const LR::Basisfunction* func : el->support())
     w.push_back(func->cp(func->dim()-1));
@@ -166,7 +171,8 @@ void ASMu2D::computeBasisNurbs (double u, double v,
   double Wx = w.dot(tmp.basisDerivs_u);
   double Wy = w.dot(tmp.basisDerivs_v);
 
-  bas.prepareDerivs(u, v, 0, -1, tmp.basisValues.size());
+  bas.prepareDerivs(tmp.param[0], tmp.param[1], 0, -1,
+                    tmp.basisValues.size());
   for (size_t i = 0; i < tmp.basisValues.size(); i++)
   {
     bas.basisValues[i]   =  tmp.basisValues[i]*w[i]/W;
@@ -182,10 +188,15 @@ void ASMu2D::computeBasisNurbs (double u, double v,
 {
   PROFILE3("ASMu2D::compBasisN(2)");
 
-  const LR::Element* el = spline.getElement(iel);
-
   Go::BasisDerivsSf2 tmp;
   spline.computeBasis(u,v,tmp,iel);
+  ASMu2D::rationalBasis(tmp,spline.getElement(iel),bas);
+}
+
+
+void ASMu2D::rationalBasis (const Go::BasisDerivsSf2& tmp,
+                            const LR::Element* el, Go::BasisDerivsSf2& bas)
+{
   Vector w; w.reserve(tmp.basisValues.size());
   for (const LR::Basisfunction* func : el->support())
     w.push_back(func->cp(func->dim()-1));
@@ -197,7 +208,8 @@ void ASMu2D::computeBasisNurbs (double u, double v,
   double Wyy = w.dot(tmp.basisDerivs_vv);
   double Wxy = w.dot(tmp.basisDerivs_uv);
 
-  bas.prepareDerivs(u, v, 0, -1, tmp.basisValues.size());
+  bas.prepareDerivs(tmp.param[0], tmp.param[1], 0, -1,
+                    tmp.basisValues.size());
   for (size_t i = 0; i < tmp.basisValues.size(); ++i)
   {
     bas.basisValues[i] = tmp.basisValues[i]*w[i]/W;

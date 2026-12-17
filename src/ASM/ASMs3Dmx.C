@@ -926,20 +926,30 @@ double ASMs3Dmx::evalBoundaryPoint (int iel, short int lIndex,
   this->getElementBorders(iel,ub);
 
   const int normalDir = abs(faceDir);
-  double par[3], dA = 1.0;
+  double par[3], loc[3], dA = 1.0;
   for (int d = 1, along = 0; d <= 3; d++)
     if (d == normalDir)
+    {
       par[d-1] = ub[2*d-2 + (faceDir < 0 ? 0 : 1)];
+      loc[d-1] = faceDir < 0 ? -1.0 : 1.0;
+    }
     else
     {
       const double p0 = ub[2*d-2], p1 = ub[2*d-1];
-      par[d-1] = p0 + (along++ ? t : s)*(p1-p0);
+      const double r = along++ ? t : s;
+      par[d-1] = p0 + r*(p1-p0);
+      loc[d-1] = 2.0*r - 1.0;
       dA *= p1-p0;
     }
 
   fe.u = par[0];
   fe.v = par[1];
   fe.w = par[2];
+
+  // The local element coordinates of the point, in [-1,1]
+  fe.xi   = loc[0];
+  fe.eta  = loc[1];
+  fe.zeta = loc[2];
 
   // The point is on an element face, so which of the elements meeting there
   // the basis is taken from has to be said, and it is this one
@@ -1008,11 +1018,6 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
   if (!svol) return true; // silently ignore empty patches
   if (!myElms.empty() && myElms.front() == -1) return true;
 
-  if (this->getBasis(ASM::GEOMETRY_BASIS) != svol.get()) {
-    std::cerr <<"*** Jump integration not implemented for a separate geometry basis."
-              << std::endl;
-    return false;
-  }
   if (!(integrand.getIntegrandType() & Integrand::INTERFACE_TERMS))
     return true; // silently ignore if no interface terms
   else if (integrand.getIntegrandType() & Integrand::NORMAL_DERIVS)
@@ -1036,22 +1041,21 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
   const double* wg = GaussQuadrature::getWeight(nGP);
   if (!xg || !wg) return false;
 
+  const int piola = integrand.getIntegrandType() & Integrand::PIOLA_MAPPING;
+  const bool corners = integrand.getIntegrandType() & Integrand::ELEMENT_CORNERS;
+
   const int p1 = svol->order(0);
   const int p2 = svol->order(1);
   const int p3 = svol->order(2);
   const int n1 = svol->numCoefs(0);
   const int n2 = svol->numCoefs(1);
   const int n3 = svol->numCoefs(2);
-  const size_t nB = m_basis.size();
 
-  std::vector<size_t> elem_sizes2(elem_size);
-  std::copy(elem_size.begin(), elem_size.end(), std::back_inserter(elem_sizes2));
-
-  MxFiniteElement fe(elem_sizes2);
-  Matrix        Xnod, Xnod2, Jac;
-  Vec4          X(nullptr,time.t);
-  Vec3          normal;
-  double        u[2], v[2], w[2];
+  // Each element of an interface is evaluated by itself, as on a boundary
+  MxFiniteElement fe1(elem_size), fe2(elem_size);
+  Matrix          Xnod1, Xnod2, Jac1, Jac2;
+  Vec3            normal, normal2, X1, X2;
+  Vec4            X(nullptr,time.t);
 
 
   // === Assembly loop over all elements in the patch ==========================
@@ -1061,152 +1065,113 @@ bool ASMs3Dmx::integrate (Integrand& integrand,
     for (int i2 = p2; i2 <= n2; i2++)
       for (int i1 = p1; i1 <= n1; i1++, iel++)
       {
-        if ((fe.age = this->getAge(iel,time.t)) < 0.0)
+        if ((fe1.age = this->getAge(iel,time.t)) < 0.0)
           continue; // zero-area or inactive element
 
         if (!this->isElementInPartition(iel))
           continue; // this element is in the partition of another process
 
-        fe.idx = firstEl + iel;
-        fe.iel = abs(MLGE[iel]);
+        fe1.idx = firstEl + iel;
+        fe1.iel = abs(MLGE[iel]);
 
         short int status = iChk.hasContribution(iel,i1,i2,i3);
         if (!status) continue; // no interface contributions for this element
 
 #if SP_DEBUG > 3
-        std::cout <<"\n\nIntegrating interface terms for element "<< fe.iel
+        std::cout <<"\n\nIntegrating interface terms for element "<< fe1.iel
                   << std::endl;
 #endif
 
-        // Set up control point (nodal) coordinates for current element
-        if (!this->getElementCoordinates(Xnod,1+iel)) return false;
-
-        // Compute parameter values of the element edges
-        this->getElementBorders(i1-1,i2-1,i3-1,u,v,w);
-
-        if (integrand.getIntegrandType() & Integrand::ELEMENT_CORNERS)
-          fe.h = this->getElementCorners(i1-1,i2-1,i3-1,fe.XC);
+        if (corners)
+          fe1.h = this->getElementCorners(i1-1,i2-1,i3-1,fe1.XC);
 
         // Initialize element quantities
-        LocalIntegral* A = integrand.getLocalIntegral(elem_size,fe.iel);
-        bool ok = integrand.initElement(MNPC[iel],fe,elem_size,nb,*A);
-        size_t origSize = A->vec.size();
+        LocalIntegral* A = integrand.getLocalIntegral(elem_size,fe1.iel);
+        bool ok = integrand.initElement(MNPC[iel],fe1,elem_size,nb,*A);
+        const Vectors vec1(A->vec); // the vectors of this element
 
-        // Loop over the element edges with contributions
+        // Loop over the element faces with contributions
         int bit = 32;
         for (int iface = 6; iface > 0 && status > 0 && ok; iface--, bit /= 2)
           if (status & bit)
           {
-            // Find the parametric direction of the edge normal {-2,-1, 1, 2}
-            int faceDir;
-            switch(iface) {
-              case 1: faceDir = -1; break;
-              case 2: faceDir = 1; break;
-              case 3: faceDir = -2; break;
-              case 4: faceDir = 2; break;
-              case 5: faceDir = -3; break;
-              case 6: faceDir = 3; break;
-            }
-            const int t1 = 1 + abs(faceDir)%3; // first tangent direction
-            const int t2 = 1 + t1%3;           // second tangent direction
+            // Find the parametric direction of the face normal {-3,...,3}
+            const int faceDir = (iface+1)/((iface%2) ? -2 : 2);
 
-            int kel = iel;
-            if (t1 == 2)
-              kel += iface > 1  ? 1 : -1;
-            else if (t1 == 3)
-              kel += iface == 4 ? n1-p1+1 : -(n1-p1+1);
+            // The neighbor element, and its face facing this one
+            int kel = iel, i1n = i1, i2n = i2, i3n = i3;
+            const int step = faceDir > 0 ? 1 : -1;
+            if (abs(faceDir) == 1)
+            {
+              kel += step;
+              i1n += step;
+            }
+            else if (abs(faceDir) == 2)
+            {
+              kel += step*(n1-p1+1);
+              i2n += step;
+            }
             else
-              kel += iface == 6 ? (n2-p2+1)*(n1-p1+1) : -(n2-p2+1)*(n1-p1+1);
+            {
+              kel += step*(n2-p2+1)*(n1-p1+1);
+              i3n += step;
+            }
+            const int kface = iface%2 ? iface+1 : iface-1;
+
+            fe2.idx = firstEl + kel;
+            fe2.iel = abs(MLGE[kel]);
+            fe2.age = this->getAge(kel,time.t);
+            if (corners)
+              fe2.h = this->getElementCorners(i1n-1,i2n-1,i3n-1,fe2.XC);
 
             // initialize neighbor element
-            LocalIntegral* A_neigh = integrand.getLocalIntegral(elem_size,kel+1);
-            ok &= integrand.initElement(MNPC[kel],fe,elem_size,nb,*A_neigh);
-            if (!A_neigh->vec.empty()) {
-              A->vec.resize(origSize+A_neigh->vec.size());
-              std::copy(A_neigh->vec.begin(), A_neigh->vec.end(), A->vec.begin()+origSize);
-            }
+            LocalIntegral* A_neigh = integrand.getLocalIntegral(elem_size,fe2.iel);
+            ok &= integrand.initElement(MNPC[kel],fe2,elem_size,nb,*A_neigh);
+            // The vectors of the neighbor follow those of this element
+            ok = ok && integrand.initElementIfc(vec1,A_neigh->vec,*A);
             A_neigh->destruct();
-
-            // The neighbor's own coordinates map its basis function derivatives
-            if (!this->getElementCoordinates(Xnod2,1+kel))
-              ok = false;
-
-            // Get element area in the parameter space
-            double dA = this->getParametricArea(1+iel,abs(faceDir));
-            if (dA < 0.0) // topology error (probably logic error)
-              ok = false;
             if (!ok) break;
 
-            // --- Integration loop over all Gauss points along the face -------
+            // --- Integration loop over all Gauss points on the face ----------
 
-            for (int j = 0; j < nGP; j++)
-              for (int i = 0; i < nGP; i++, fe.iGP++)
+            for (int j = 0; j < nGP && ok; j++)
+              for (int i = 0; i < nGP && ok; i++, fe1.iGP++)
               {
-                // Local element coordinates and parameter values
-                // of current integration point
-                if (abs(faceDir) == 1)
+                // Both elements are evaluated at the same point of the face,
+                // each from its own side of it
+                const double s = 0.5*(xg[i] + 1.0);
+                const double t = 0.5*(xg[j] + 1.0);
+                const double dA = this->evalBoundaryPoint(1+iel,iface,s,t,fe1,
+                                                          Xnod1,Jac1,normal,X1,
+                                                          piola);
+                if (dA < 0.0 ||
+                    this->evalBoundaryPoint(1+kel,kface,s,t,fe2,
+                                            Xnod2,Jac2,normal2,X2,piola) < 0.0)
                 {
-                  fe.xi = faceDir > 0 ? 1.0 : 0.0;
-                  fe.eta = xg[i];
-                  fe.zeta = xg[j];
-                  fe.u = faceDir > 0 ? u[1] : u[0];
-                  fe.v = 0.5*((v[1]-v[0])*xg[i] + v[1]+v[0]);
-                  fe.w = 0.5*((w[1]-w[0])*xg[j] + w[1]+w[0]);
-                  fe.p = p1 - 1;
+                  ok = false;
+                  break;
                 }
-                else if (abs(faceDir) == 2)
-                {
-                  fe.xi = xg[i];
-                  fe.eta = faceDir > 0 ? 1.0 : 0.0;
-                  fe.zeta = xg[j];
-                  fe.u = 0.5*((u[1]-u[0])*xg[i] + u[1]+u[0]);
-                  fe.v = faceDir > 0 ? v[1] : v[0];
-                  fe.w = 0.5*((w[1]-w[0])*xg[j] + w[1]+w[0]);
-                  fe.p = p2 - 1;
-                }
-                else
-                {
-                  fe.xi = xg[i];
-                  fe.eta = xg[j];
-                  fe.zeta = faceDir > 0 ? 1.0 : 0.0;
-                  fe.u = 0.5*((u[1]-u[0])*xg[i] + u[1]+u[0]);
-                  fe.v = 0.5*((v[1]-v[0])*xg[j] + v[1]+v[0]);
-                  fe.w = faceDir > 0 ? w[1] : w[0];
-                  fe.p = p3 - 1;
-                }
+                fe1.p = fe2.p = (abs(faceDir) == 1 ? p1 : abs(faceDir) == 2
+                                 ? p2 : p3) - 1;
 
-                // Fetch basis function derivatives at current integration point
-                BasisValues bfs(2*nB);
-                for (size_t b = 1; b <= nB; b++) {
-                  Go::BasisDerivs spline;
-                  this->getBasis(b)->computeBasis(fe.u,fe.v,fe.w,spline,faceDir < 0);
-                  SplineUtils::extractBasis(spline,fe.basis(b),bfs[b-1].dNdu);
-                  this->getBasis(b)->computeBasis(fe.u,fe.v,fe.w,spline,faceDir > 0);
-                  SplineUtils::extractBasis(spline,fe.basis(nB+b),bfs[nB+b-1].dNdu);
-                }
+                // Cartesian coordinates of current integration point
+                X.assign(X1);
 
-              // Compute basis function derivatives and the edge normal
-              if (fe.Jacobian(Jac,normal,Xnod,itgBasis,bfs,t1,t2,nB,&Xnod2) < 0.0)
-                ok = false;
+                // Integration point weight
+                fe1.detJxW = fe2.detJxW = dA*0.25*wg[i]*wg[j];
 
-              if (faceDir < 0) normal *= -1.0;
-
-              // Cartesian coordinates of current integration point
-              X.assign(Xnod * fe.basis(itgBasis));
-
-              // Evaluate the integrand and accumulate element contributions
-              fe.detJxW *= 0.25*dA*wg[i]*wg[j];
-              if (ok && !integrand.evalIntMx(*A,fe,time,X,normal))
-                ok = false;
-            }
+                // Evaluate the integrand and accumulate element contributions
+                if (!integrand.evalBouMx(*A,fe1,fe2,time,X,normal))
+                  ok = false;
+              }
           }
 
         // Finalize the element quantities
-        if (ok && !integrand.finalizeElement(*A,fe,time))
+        if (ok && !integrand.finalizeElement(*A,fe1,time))
           ok = false;
 
         // Assembly of global system integral
-        if (ok && !glInt.assemble(A->ref(),fe.iel))
+        if (ok && !glInt.assemble(A->ref(),fe1.iel))
           ok = false;
 
         A->destruct();
