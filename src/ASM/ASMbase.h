@@ -434,14 +434,38 @@ public:
   //! \param[in] basis 1-based basis index
   virtual bool dofsFollowParametrization(size_t basis) const { return false; }
 
+  //! \brief Returns \e true if the DOFs of a basis measure a flux.
+  //! \param[in] basis 1-based basis index
+  //! \details A flux passes an area and is divided by it, and a circulation
+  //! runs along a line and carries its length. Which of the two a Piola
+  //! mapped degree of freedom is follows from the transform the pair is
+  //! mapped by, and not from the boundary it is tied over.
+  virtual bool dofsMeasureFlux(size_t basis) const { return false; }
+
   //! \brief Returns which parameter of a neighbour a face pairs one with.
   //! \param[in] lIndex Local index of the face of this patch
   //! \param[in] nIndex Local index of the face of the neighbour
   //! \param[in] norient Relative orientation of the two faces, in range [0,7]
   //! \param[in] dir Parameter direction of this patch, in range [1,3]
   //! \return The neighbour's direction, negated where the two run opposite
-  //! ways
   static int pairedDirection(int lIndex, int nIndex, int norient, int dir);
+
+  //! \brief Returns which parameter of a neighbour an edge pairs one with.
+  //! \param[in] lIndex Local index of the edge of this patch
+  //! \param[in] nIndex Local index of the edge of the neighbour
+  //! \param[in] revers If \e true, the two edges run opposite ways
+  //! \param[in] dir Parameter direction of this patch, in range [1,2]
+  //! \return The neighbour's direction, negated where the two run opposite
+  static int pairedDirection(int lIndex, int nIndex, bool revers, int dir);
+
+  //! \brief Checks that a neighbour measures a shared boundary as this does.
+  //! \param[in] lIndex Local index of the boundary of this patch
+  //! \param[in] nIndex Local index of the boundary of the neighbour
+  //! \param[in] orient Relative orientation of the two boundaries
+  //! \param[in] basis 1-based index of the basis tied over the boundary
+  //! \param[in] neighbor The neighbouring patch
+  bool sameParametrization(int lIndex, int nIndex, int orient, int basis,
+                           const ASMbase& neighbor) const;
   //! \brief Returns the total number of nodes in this patch.
   virtual size_t getNoNodes(int basis = 0) const;
   //! \brief Returns the total number of elements in this patch.
@@ -564,8 +588,36 @@ public:
   //! based on the slave DOF of the constraint. Therefore, constraints on the
   //! interface nodes between patches (to enforce higher order regularity) may
   //! be defined on both neighboring patches. This method will also merge such
-  //! multiply defined equations into a single equation.
-  static void mergeAndGetAllMPCs(const ASM::PatchVec& model, MPCSet& allMPCs);
+  //! multiply defined equations into a single equation, and turn the ties
+  //! recorded by addFlippedTie() into equations of the resulting set.
+  //! \return \e false if the constraints cannot all be satisfied at once
+  static bool mergeAndGetAllMPCs(const ASM::PatchVec& model, MPCSet& allMPCs);
+
+  //! \brief Records that two DOFs carry one quantity with opposite signs.
+  //! \param[in] inod 1-based number of the node on this patch
+  //! \param[in] neighbor The patch holding the node it is tied to
+  //! \param[in] jnod Its 1-based number there
+  //! \details The tie is not made into a constraint here. Which of the two
+  //! ends up the slave has to follow from all the ties together rather than
+  //! from the order they were made in, so they are collected and resolved
+  //! once the model is connected, by resolveFlippedTies(). The two nodes are
+  //! kept as their patches number them, the global numbers being merged and
+  //! renumbered between here and there.
+  void addFlippedTie(size_t inod, ASMbase& neighbor, size_t jnod)
+  { flippedTies.push_back({inod,&neighbor,jnod}); }
+
+  //! \brief Turns the recorded sign-flipped ties into constraint equations.
+  //! \param[in] model The patches of the model
+  //! \return \e false if a tie contradicts a value the model prescribes
+  //! already, or if the equations it needs would depend on one another
+  static bool resolveFlippedTies(const ASM::PatchVec& model);
+
+  //! \brief Collects the constraints whose constant a function gives later.
+  //! \param[in] model All spline patches in the model
+  //! \details The constant of such an equation is still zero until
+  //! initDirichlet() evaluates the function, so it is not a constraint
+  //! holding its slave at zero, however it reads at this point.
+  static MPCSet valuesComingLater(const ASM::PatchVec& model);
 
   //! \brief Resolves (possibly multi-level) chaining in MPC-equations.
   //! \param[in] allMPCs All multi-point constraint equations in the model
@@ -1137,6 +1189,15 @@ public:
   //! \param[in] dirs Which local DOFs to constrain (1, 2, 3, 12, 23, 123)
   //! \return Invalid local DOFs
   int fix(size_t inod, int dirs = 123);
+  //! \brief Holds one %DOF of the given node at zero.
+  //! \param[in] inod 1-based node index local to current patch
+  //! \param[in] dof Which local %DOF to hold there
+  //! \param[in] commit If \e false, only answer whether it can be held there
+  //! \details A component the fixation codes have no place for is held by
+  //! an equation of its own instead, there being no other place for it.
+  //! \return \e false if the node has no such %DOF, or it is written in
+  //! terms of something else already
+  bool holdAtZero(size_t inod, int dof, bool commit = true);
   //! \brief Checks if the given DOFs are fixed.
   //! \param[in] node Global node number of the DOF to check
   //! \param[in] dof Local indices of the DOFs to check
@@ -1196,8 +1257,23 @@ protected:
   const char shareFE; //!< If \e true, this patch uses FE data of another patch
 
   BCVec  BCode; //!< Array of Boundary Condition codes
-  MPCMap dCode; //!< Inhomogeneous Dirichlet condition codes for the MPCs
+  //! \brief Inhomogeneous Dirichlet condition codes for the MPCs.
+  //! \details The code is negative where a projection gives the condition
+  //! its value, as prescribe() is given it, and positive where a function
+  //! does. Either way the constant such an equation carries before that is
+  //! a placeholder, and not a value the equation holds its slave at.
+  MPCMap dCode;
   MPCSet mpcs;  //!< All multi-point constraints with the slave in this patch
+  //! \brief A pair of nodes carrying one quantity with opposite signs.
+  struct FlippedTie
+  {
+    size_t   inod;   //!< Number of the node on the patch holding the tie
+    ASMbase* master; //!< The patch holding the node it is tied to
+    size_t   jnod;   //!< Its number there
+  };
+
+  //! Pairs of nodes carrying one quantity with opposite signs, not yet tied
+  std::vector<FlippedTie> flippedTies;
 
   std::vector<ASM::NodeSet> nodeSets; //!< Node sets for explicit Dirichlet BCs
 

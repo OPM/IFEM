@@ -22,6 +22,8 @@
 #include "MPC.h"
 #include "IFEM.h"
 
+#include <cstdlib>
+
 //! \brief Solves A1j*xi*eta + A2j*ci + A3j*eta = A4j, j=1,2 for xi,eta.
 extern "C" void dslbln_(const int& ipsw, const int& iwr, const double& eps,
 			const double* A, const double* B,
@@ -540,11 +542,14 @@ bool ASMs2DC1::updateDirichlet (const std::map<int,RealFunc*>& func,
       if (inod < 1 || jnod < 1) return false;
 
       // Evaluate the prescribed rotation
+      // The sign of the code says who evaluates the condition, and the
+      // function it names is the same either way
+      const int code = std::abs(cit->second);
       double theta = 0.0;
       Vec4 X(this->getCoord(jnod),time);
-      if ((fit = func.find(cit->second)) != func.end())
+      if ((fit = func.find(code)) != func.end())
         theta = tangent ? fit->second->timeDerivative(X) : (*fit->second)(X);
-      else if ((vfit = vfunc.find(cit->second)) != vfunc.end())
+      else if ((vfit = vfunc.find(code)) != vfunc.end())
         theta = tangent ?
           vfit->second->timeDerivative(X)[cit->first->getSlave().dof-1] :
           (*vfit->second)(X)[cit->first->getSlave().dof-1];

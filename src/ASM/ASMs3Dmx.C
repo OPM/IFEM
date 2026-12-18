@@ -27,6 +27,7 @@
 #include "Point.h"
 #include "Profiler.h"
 #include <array>
+#include <cstdlib>
 #include <numeric>
 #include <utility>
 #include <exception>
@@ -398,15 +399,30 @@ bool ASMs3Dmx::connectPatch (int face, ASM3D& neighbor, int nface, int norient,
   if (neighMx->swapW && nface > 4) // Account for swapped parameter direction
     nface = 11-nface;
 
-  size_t nb1 = 0, nb2 = 0;
+  size_t nb1 = 0;
   for (size_t i = 1; i <= nb.size(); i++) {
     if (basis == 0 ? this->isContinuousBasis(i) : i == static_cast<size_t>(basis))
-      if (!this->connectBasis(face,*neighMx,nface,norient,i,nb1,nb2,
-                              coordCheck,thick))
+    {
+      // A basis following the parametrization meets the basis of the
+      // parameter of the neighbour it pairs with
+      const int ni = this->dofsFollowParametrization(i) ?
+        std::abs(ASMbase::pairedDirection(face,nface,norient,i)) : i;
+      if (ni < 1 || ni > static_cast<int>(neighMx->nb.size()))
+      {
+        std::cerr <<" *** ASMs3Dmx::connectPatch: Face "<< nface
+                  <<" of the neighbour pairs with no basis of it."
+                  << std::endl;
         return false;
+      }
+
+      const size_t nb2 = std::accumulate(neighMx->nb.begin(),
+                                         neighMx->nb.begin()+ni-1, size_t(0));
+      if (!this->connectBasis(face,*neighMx,nface,norient,i,nb1,nb2,
+                              coordCheck,thick,ni))
+        return false;
+    }
 
     nb1 += nb[i-1];
-    nb2 += neighMx->nb[i-1];
   }
 
   this->addNeighbor(neighMx);

@@ -722,8 +722,11 @@ bool ASMs3D::connectPatch (int face, ASM3D& neighbor, int nface,
 
 bool ASMs3D::connectBasis (int face, ASMs3D& neighbor, int nface, int norient,
                            int basis, int slave, int master,
-                           bool coordCheck, int thick)
+                           bool coordCheck, int thick, int nbasis)
 {
+  if (nbasis == 0)
+    nbasis = basis;
+
   if (this->isShared() && neighbor.isShared())
     return true;
   else if (this->isShared() || neighbor.isShared())
@@ -744,7 +747,7 @@ bool ASMs3D::connectBasis (int face, ASMs3D& neighbor, int nface, int norient,
     return false;
 
   int n1, n2;
-  if (!neighbor.getFaceSize(n1,n2,basis,nface))
+  if (!neighbor.getFaceSize(n1,n2,nbasis,nface))
     return false;
   else if (norient > 3)
     std::swap(n1,n2);
@@ -757,7 +760,7 @@ bool ASMs3D::connectBasis (int face, ASMs3D& neighbor, int nface, int norient,
 
   // Set up the master node numbers for the neighboring volume patch
   IntVec masterNodes;
-  neighbor.getBoundaryNodes(nface, masterNodes, basis, thick, 0, true);
+  neighbor.getBoundaryNodes(nface, masterNodes, nbasis, thick, 0, true);
   for (int& it : masterNodes)
     it += master;
 
@@ -772,27 +775,47 @@ bool ASMs3D::connectBasis (int face, ASMs3D& neighbor, int nface, int norient,
     std::swap(n1,n2);
 
   // A degree of freedom which follows the parametrization belongs to one of
-  // the three parameters and has the sign that parameter runs in. The two
-  // sides have to agree on which parameter it is, since a connection ties a
-  // basis to the basis of the same number and the bases here are one per
-  // parameter, and where they run opposite ways the pair describes the same
-  // velocity with two signs and is tied by a constraint rather than merged
-  // into one degree of freedom. Such a basis carries a single component per
-  // node, hence the local DOF is 1.
+  // the three parameters and has the sign that parameter runs in. The bases
+  // here are one per parameter, so it is tied to the basis of the parameter
+  // of the neighbour it meets, which is another one where the face is turned,
+  // and where they run opposite ways the pair describes the same velocity
+  // with two signs and is tied by a constraint rather than merged into one
+  // degree of freedom. Such a basis carries a single component per node,
+  // hence the local DOF is 1.
   bool flipSign = false;
   if (this->dofsFollowParametrization(basis))
   {
+    // A patch given in a left-hand system has a parameter direction turned
+    // round to correct it, and that is a direction such a basis measures the
+    // quantity it carries along. Much else rests on the patches being given
+    // right-handed, so one of them which is not is refused rather than tied.
+    if (swapW || neighbor.swapW)
+    {
+      std::cerr <<" *** ASMs3D::connectBasis: A parameter direction of one of"
+                <<" the two patches was\n     turned round to make it"
+                <<" right-handed, which a basis following the"
+                <<"\n     parametrization is not tied over."<< std::endl;
+      return false;
+    }
+
     const int paired = ASMbase::pairedDirection(face,nface,norient,basis);
-    if (paired != basis && paired != -basis)
+    if (paired != nbasis && paired != -nbasis)
     {
       std::cerr <<" *** ASMs3D::connectBasis: Parameter "<< basis <<" of face "
                 << face <<" meets parameter "<< (paired < 0 ? -paired : paired)
-                <<" of face "<< nface <<" of the neighbour.\n     The two"
-                <<" patches have to agree, there being a basis for each"
-                <<" parameter."<< std::endl;
+                <<" of face "<< nface <<" of the neighbour, not "<< nbasis
+                <<"."<< std::endl;
       return false;
     }
     flipSign = paired < 0;
+
+    if (!this->sameParametrization(face,nface,norient,basis,neighbor))
+    {
+      std::cerr <<" *** ASMs3D::connectBasis: Face "<< face <<" and face "
+                << nface <<" of the neighbour are parametrized over"
+                <<" different lengths."<< std::endl;
+      return false;
+    }
   }
 
   const double xtol = 1.0e-4;
@@ -826,11 +849,9 @@ bool ASMs3D::connectBasis (int face, ASMs3D& neighbor, int nface, int norient,
           failures++;
         }
         else if (flipSign)
-        {
-          if (!this->add2PC(this->getNodeID(snode),1,
-                            neighbor.getNodeID(mnode),0,-1.0))
-            return false;
-        }
+          // Which of the two ends up the slave follows from all the ties
+          // together, so this one is resolved once the model is connected
+          this->addFlippedTie(snode,neighbor,mnode);
         else
           ASMbase::collapseNodes(neighbor,mnode,*this,snode);
       }

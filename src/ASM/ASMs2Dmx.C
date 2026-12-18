@@ -27,6 +27,7 @@
 #include "Point.h"
 #include "Profiler.h"
 #include <array>
+#include <cstdlib>
 #include <numeric>
 #include <utility>
 #include <exception>
@@ -386,15 +387,36 @@ bool ASMs2Dmx::connectPatch (int edge, ASM2D& neighbor, int nedge, bool revers,
   ASMs2Dmx* neighMx = dynamic_cast<ASMs2Dmx*>(&neighbor);
   if (!neighMx) return false;
 
-  size_t nb1 = 0, nb2 = 0;
+  if (swapV && edge > 2) // Account for swapped parameter direction
+    edge = 7-edge;
+
+  if (neighMx->swapV && nedge > 2) // Account for swapped parameter direction
+    nedge = 7-nedge;
+
+  size_t nb1 = 0;
   for (size_t i = 1; i <= nb.size(); i++) {
     if (basis == 0 ? this->isContinuousBasis(i) : i == static_cast<size_t>(basis))
-      if (!this->connectBasis(edge,*neighMx,nedge,revers,i,nb1,nb2,
-                              coordCheck,thick))
+    {
+      // A basis following the parametrization meets the basis of the
+      // parameter of the neighbour it pairs with
+      const int ni = this->dofsFollowParametrization(i) ?
+        std::abs(ASMbase::pairedDirection(edge,nedge,revers,i)) : i;
+      if (ni < 1 || ni > static_cast<int>(neighMx->nb.size()))
+      {
+        std::cerr <<" *** ASMs2Dmx::connectPatch: Edge "<< nedge
+                  <<" of the neighbour pairs with no basis of it."
+                  << std::endl;
         return false;
+      }
+
+      const size_t nb2 = std::accumulate(neighMx->nb.begin(),
+                                         neighMx->nb.begin()+ni-1, size_t(0));
+      if (!this->connectBasis(edge,*neighMx,nedge,revers,i,nb1,nb2,
+                              coordCheck,thick,ni))
+        return false;
+    }
 
     nb1 += nb[i-1];
-    nb2 += neighMx->nb[i-1];
   }
 
   this->addNeighbor(neighMx);
