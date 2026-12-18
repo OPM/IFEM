@@ -86,8 +86,8 @@ protected:
   ASMLRSpline(const ASMLRSpline& patch, unsigned char n_f);
 
 public:
-  //! \brief Empty destructor.
-  virtual ~ASMLRSpline() {}
+  //! \brief Returns \e true if the 2ndary solution must be projected.
+  virtual bool needsProjection() const { return true; }
 
   //! \brief Checks if the patch is empty.
   virtual bool empty() const { return geomB == nullptr; }

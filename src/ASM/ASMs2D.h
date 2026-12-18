@@ -132,7 +132,7 @@ public:
     int next();
   };
 
-private:
+protected:
   //! \brief Struct representing an inhomogeneous Dirichlet boundary condition.
   struct DirichletEdge
   {
@@ -180,6 +180,8 @@ public:
   virtual Go::SplineSurface* getBasis(int basis = 1);
   //! \brief Returns the spline surface representing a basis of this patch.
   virtual const Go::SplineSurface* getBasis(int basis = 1) const;
+  //! \brief Returns the spline surface representing the integration basis.
+  virtual const Go::SplineSurface* getItgBasis() const { return surf.get(); }
   //! \brief Copies the parameter domain from the \a other patch.
   virtual void copyParameterDomain(const ASMbase* other);
 
@@ -399,17 +401,12 @@ public:
                                const std::map<int,VecFunc*>& vfunc, double time,
                                const std::map<int,int>* g2l, bool tangent);
 
-  //! \brief Fits a Dirichlet condition on a Piola mapped basis.
-  //! \param[in] dedge The boundary to fit along
-  //! \param[in] sf Prescribed normal velocity, if given as a scalar function
-  //! \param[in] vf Prescribed velocity, if given as a vector function
-  //! \param[in] time Current time
-  //! \param[in] tangent If \e true, use time-derivatives of prescribed values
-  //! \return Spline curve with the resulting control point values
-  Go::SplineCurve* projectPiolaDirichlet(const DirichletEdge& dedge,
-                                         const RealFunc* sf,
-                                         const VecFunc* vf,
-                                         double time, bool tangent) const;
+  //! \brief Hook for projection of Dirichlet condition on a Piola mapped basis.
+  virtual Go::SplineCurve* projectPiolaDirichlet(const DirichletEdge&,
+                                                 const RealFunc*,
+                                                 const VecFunc*,
+                                                 double, bool) const
+  { return nullptr; }
 
   //! \brief Connects a list of node pairs to each other.
   //! \param[in] nodes List of node number pairs that should share common DOFs.

@@ -64,11 +64,8 @@ bool SplineFields2Dmx::valueCoor (const Vec4& x, Vector& vals) const
   // Use with caution, very slow!
   Go::Point pt(x.x,x.y,x.z), clopt(3);
   double clo_u, clo_v, dist;
-  const Go::SplineSurface* geo = surf->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = surf->getBasis(1);
 #pragma omp critical
-  geo->closestPoint(pt, clo_u, clo_v, clopt, dist, 1.0e-5);
+  surf->getItgBasis()->closestPoint(pt, clo_u, clo_v, clopt, dist, 1.0e-5);
 
   return this->valueFE(ItgPoint(clo_u,clo_v),vals);
 }
@@ -127,10 +124,8 @@ bool SplineFields2Dmx::gradFE (const ItgPoint& x, Matrix& grad) const
   // Evaluate the basis functions at the given point
   Matrix Xnod, Jac, dNdX;
   std::vector<int> ip;
-  const Go::SplineSurface* geo = surf->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = surf->getBasis(1);
-  if (!SplineField::evalMapping(*geo,surf->getNoSpaceDim(),x,ip,Xnod,Jac,dNdX))
+  if (!SplineField::evalMapping(*surf->getItgBasis(),surf->getNoSpaceDim(),
+                                x,ip,Xnod,Jac,dNdX))
     return false;
 
   // Evaluate the gradient of the solution field at the given point
@@ -169,10 +164,8 @@ bool SplineFields2Dmx::hessianFE (const ItgPoint& x, Matrix3D& H) const
   Matrix Xnod, Jac, dNdX;
   Matrix3D d2NdX2, Hess;
   std::vector<int> ip;
-  const Go::SplineSurface* geo = surf->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = surf->getBasis(1);
-  if (!SplineField::evalMapping(*geo,surf->getNoSpaceDim(),x,ip,Xnod,Jac,dNdX,&d2NdX2,&Hess))
+  if (!SplineField::evalMapping(*surf->getItgBasis(),surf->getNoSpaceDim(),
+                                x,ip,Xnod,Jac,dNdX,&d2NdX2,&Hess))
     return false;
 
   H.resize(2,2,2);

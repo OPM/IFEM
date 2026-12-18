@@ -274,19 +274,14 @@ void HDF5Writer::writeSIM (int level, double time, const DataEntry& entry,
   const size_t nmapped = piola ? sim->getNoSpaceDim() : 0;
 
   // A secondary solution which has not been projected already is taken by
-  // interpolating at the Greville points of the first basis. For most mixed
-  // formulations this is not the case, nor  for LR-splines.
+  // interpolating at the Greville points of the first basis.
+  // For most mixed formulations this is not the case, nor for LR-splines.
   // Those fit onto the projection basis instead.
-  const bool needProj = ASMmxBase::compatibleSpace() ||
-                        ASMmxBase::Type == ASMmxBase::REDUCED_CONT_RAISE_BASIS1 ||
-                        ASMmxBase::Type == ASMmxBase::REDUCED_CONT_RAISE_BASIS2 ||
-                        sim->opt.discretization >= ASM::LRSpline;
-
   const bool fitSecondary = (results & DataExporter::SECONDARY) &&
                             sim->fieldProjections() &&
                             sim->opt.project.empty() &&
                             sim->mixedProblem() &&
-                            (piola || needProj);
+                            (piola || sim->getPatch(1)->needsProjection());
 
   const bool projField = (results & DataExporter::PROJECTED) &&
                          sim->fieldProjections();

@@ -15,6 +15,7 @@
 #include "ModelGenerator.h"
 #include "IntegrandBase.h"
 #include "ASMs3D.h"
+#include "ASMmxBase.h"
 #include "Functions.h"
 #include "Utilities.h"
 #include "IFEM.h"
@@ -754,7 +755,8 @@ ASMbase* SIM3D::readPatch (std::istream& isp, int pchInd, const CharVec& unf,
                            const char* whiteSpace) const
 {
   const CharVec& uunf = unf.empty() ? nf : unf;
-  bool isMixed = uunf.size() > 1 && uunf[1] > 0;
+  bool isMixed = (uunf.size() > 1 && uunf[1] > 0) ||
+                 ASMmxBase::Type == ASMmxBase::LOWER_ORDER;
   ASMbase* pch = ASM3D::create(opt.discretization,uunf,isMixed);
   if (pch)
   {

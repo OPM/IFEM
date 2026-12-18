@@ -72,39 +72,44 @@ public:
     REDUCED_CONT_RAISE_BASIS1, //!< Reduced continuity, raise order and use as basis 1
     FULL_CONT_RAISE_BASIS2,    //!< Full continuity, raise order and use as basis 2
     REDUCED_CONT_RAISE_BASIS2, //!< Reduced continuity, raise order and use as basis 2
+    LOWER_ORDER,               //!< Single basis one degree lower than the geometry
     CURL_COMPATIBLE,           //!< Curl-compatible space for electromagnetic problems
     DIV_COMPATIBLE,            //!< Div-compatible space for incompressible problems
     SUBGRID,                   //!< Sub-grid spaces
   };
 
   //! \brief Returns \e true if the mixed bases span a div- or curl-compatible space.
-  static bool compatibleSpace()
+  bool compatibleSpace() const
   {
-    return Type == DIV_COMPATIBLE || Type == CURL_COMPATIBLE;
+    return myType == DIV_COMPATIBLE || myType == CURL_COMPATIBLE;
+  }
+
+  //! \brief Returns \e true if the geometry basis is not one of the FE bases.
+  bool separateGeometryBasis() const
+  {
+    return myType >= LOWER_ORDER && myType <= DIV_COMPATIBLE;
   }
 
   static MixedType Type; //!< Type of mixed formulation used
-  static char  itgBasis; //!< 1-based index of basis representing the integration elements
-  bool piola = false;    //!< True if last used integrand was Piola mapped
   static bool includeExtra; //!< True to include extra basis (geometry/projection) as FE basis
 
   //! \brief Returns \e true if a mixed basis is continuous across an interface.
   //! \param[in] basis 1-based basis index
   //! \param[in] nsd Number of space dimensions
-  static bool continuousBasis(size_t basis, size_t nsd)
-  { return !compatibleSpace() || basis <= nsd; }
+  bool continuousBasis(size_t basis, size_t nsd) const
+  { return !this->compatibleSpace() || basis <= nsd; }
 
   //! \brief Returns \e true if a mixed basis is continuous over a boundary.
   //! \param[in] lIndex Local index of the boundary edge or face
   //! \param[in] basis 1-based basis index
   //! \param[in] nsd Number of space dimensions
-  static bool continuousOverBoundary(int lIndex, size_t basis, size_t nsd)
+  bool continuousOverBoundary(int lIndex, size_t basis, size_t nsd) const
   {
-    if (!compatibleSpace() || basis > nsd)
-      return continuousBasis(basis,nsd);
+    if (!this->compatibleSpace() || basis > nsd)
+      return this->continuousBasis(basis,nsd);
 
     const size_t through = (lIndex%10 + 1)/2;
-    return Type == DIV_COMPATIBLE ? basis == through : basis != through;
+    return myType == DIV_COMPATIBLE ? basis == through : basis != through;
   }
 
 protected:
@@ -115,13 +120,13 @@ protected:
   //! \param[in] surf The base basis to use
   //! \param[in] type The type of bases to establish
   //! \return Vector with bases
-  static SurfaceVec establishBases(Go::SplineSurface* surf, MixedType type);
+  SurfaceVec establishBases(Go::SplineSurface* surf, MixedType type);
 
   //! \brief Establish mixed bases in 3D.
   //! \param[in] svol The base basis to use
   //! \param[in] type The type of bases to establish
   //! \return Vector with bases
-  static VolumeVec establishBases(Go::SplineVolume* svol, MixedType type);
+  VolumeVec establishBases(Go::SplineVolume* svol, MixedType type);
 
   //! \brief Returns a C^p-1 basis of one degree higher than \a *surf.
   //! \param[in] surf The basis to adjust
@@ -138,10 +143,30 @@ protected:
                                        const std::array<SplineUtils::AdjustOp,3>& ops,
                                        bool rational = true);
 
+  //! \brief Returns \e true if Greville interpolation can't be used.
+  bool noGreville() const
+  {
+    switch (myType) {
+    case REDUCED_CONT_RAISE_BASIS1:
+    case REDUCED_CONT_RAISE_BASIS2:
+    case CURL_COMPATIBLE:
+    case DIV_COMPATIBLE:
+      return true;
+    default:
+      return false;
+    }
+  }
+
 private:
   std::vector<int> MADOF; //!< Matrix of accumulated DOFs for this patch
 
 protected:
+  MixedType myType; //!< The type of mixed formulation for this patch
+  //! 1-based index of the basis representing the integration elements
+  char itgBasis = 2;
+  //! If \e true, the last Integrand evaluated was Piola-mapped
+  bool piola = false;
+
   //! Number of basis functions per element in each basis
   std::vector<size_t> elem_size;
   //! Total number of basis functions in each basis

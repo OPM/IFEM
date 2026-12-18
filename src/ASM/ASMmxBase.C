@@ -11,17 +11,19 @@
 //!
 //==============================================================================
 
-#include "ASMmxBase.h"
 #include "GoTools/geometry/SplineSurface.h"
 #include "GoTools/geometry/SurfaceInterpolator.h"
 #include "GoTools/trivariate/SplineVolume.h"
 #include "GoTools/trivariate/VolumeInterpolator.h"
+
+#include "ASMmxBase.h"
 #include "SplineUtils.h"
+
 #include <array>
+#include <iostream>
 #include <numeric>
 
 
-char ASMmxBase::itgBasis             = 2;
 ASMmxBase::MixedType ASMmxBase::Type = ASMmxBase::FULL_CONT_RAISE_BASIS1;
 bool ASMmxBase::includeExtra         = false;
 
@@ -129,40 +131,73 @@ bool ASMmxBase::getSolutionMx (Matrix& sField, const Vector& locSol,
 ASMmxBase::SurfaceVec ASMmxBase::establishBases (Go::SplineSurface* surf,
                                                  MixedType type)
 {
-  SurfaceVec result(2);
-  // With mixed methods we need two separate spline spaces
-  if (type == FULL_CONT_RAISE_BASIS1 || type == FULL_CONT_RAISE_BASIS2)
+  // Lambda function checking that the spline object has sufficient order.
+  auto checkDimension = [&type=myType,&basis=itgBasis,surf](const char* msg)
   {
+    if (surf->order_u() > 2 && surf->order_v() > 2)
+      return true;
+
+    std::cerr <<" *** "<< msg <<" cannot use a linear geometry."<< std::endl;
+    type = NONE;
+    basis = 0;
+    return false;
+  };
+
+  SurfaceVec result;
+  switch (myType = type) {
+  case FULL_CONT_RAISE_BASIS1:
+  case FULL_CONT_RAISE_BASIS2:
+    result.resize(2);
     // basis1 should be one degree higher than basis2 and C^p-1 continuous
     result[0].reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Raise,
                                                   SplineUtils::AdjustOp::Raise}));
     result[1].reset(new Go::SplineSurface(*surf));
     itgBasis = 2;
-  }
-  else if (type == REDUCED_CONT_RAISE_BASIS1 || type == REDUCED_CONT_RAISE_BASIS2)
-  {
+    break;
+
+  case REDUCED_CONT_RAISE_BASIS1:
+  case REDUCED_CONT_RAISE_BASIS2:
+    result.resize(2);
     // Order-elevate basis1 such that it is of one degree higher than basis2
     // but only C^p-2 continuous
     result[0].reset(new Go::SplineSurface(*surf));
     result[0]->raiseOrder(1,1);
     result[1].reset(new Go::SplineSurface(*surf));
     itgBasis = 2;
-  }
-  else if (type == DIV_COMPATIBLE || type == CURL_COMPATIBLE)
-  {
-    const SplineUtils::AdjustOp keep = type == DIV_COMPATIBLE ?
-      SplineUtils::AdjustOp::Original : SplineUtils::AdjustOp::Lower;
-    const SplineUtils::AdjustOp other = type == DIV_COMPATIBLE ?
-      SplineUtils::AdjustOp::Lower : SplineUtils::AdjustOp::Original;
+    break;
+
+  case DIV_COMPATIBLE:
+  case CURL_COMPATIBLE:
+    if (!checkDimension("Compatible spaces"))
+      return result;
+
     result.resize(3);
-    // The spaces of these pairs are the polynomial ones of the parameter domain
-    result[0].reset(ASMmxBase::adjustBasis(*surf,{keep,other},false));
-    result[1].reset(ASMmxBase::adjustBasis(*surf,{other,keep},false));
+    result[0].reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Original,
+                                                  SplineUtils::AdjustOp::Lower},
+                                           false));
+    result[1].reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Lower,
+                                                  SplineUtils::AdjustOp::Original},
+                                           false));
     result[2].reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Lower,
                                                   SplineUtils::AdjustOp::Lower},
                                            false));
     itgBasis = 3;
-  } else if (type == SUBGRID) {
+    break;
+
+  case LOWER_ORDER:
+    if (!checkDimension("Lower-order bases"))
+      return result;
+
+    result.resize(1);
+    // A single solution basis of one degree lower than the geometry basis,
+    // the geometry itself is kept as a separate (non-FE) basis
+    result[0].reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Lower,
+                                                  SplineUtils::AdjustOp::Lower}));
+    itgBasis = 1;
+    break;
+
+  case SUBGRID:
+    result.resize(2);
     // basis1 should be one degree higher than basis2 and C^p-1 continuous
     result[1].reset(new Go::SplineSurface(*surf));
     result[0].reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Raise,
@@ -184,10 +219,22 @@ ASMmxBase::SurfaceVec ASMmxBase::establishBases (Go::SplineSurface* surf,
         result[0]->insertKnot_v(extraKnots);
     }
     itgBasis = 1;
+    break;
+
+  default:
+    break;
   }
 
-  if (type == FULL_CONT_RAISE_BASIS2 || type == REDUCED_CONT_RAISE_BASIS2)
-    std::swap(result[0], result[1]), itgBasis = 1;
+  switch (type) {
+  case FULL_CONT_RAISE_BASIS2:
+  case REDUCED_CONT_RAISE_BASIS2:
+    itgBasis = 1;
+  case CURL_COMPATIBLE:
+    std::swap(result[0],result[1]);
+    break;
+  default:
+    break;
+  }
 
   return result;
 }
@@ -196,33 +243,53 @@ ASMmxBase::SurfaceVec ASMmxBase::establishBases (Go::SplineSurface* surf,
 ASMmxBase::VolumeVec ASMmxBase::establishBases (Go::SplineVolume* svol,
                                                 MixedType type)
 {
-  VolumeVec result(2);
-  // With mixed methods we need two separate spline spaces
-  if (type == FULL_CONT_RAISE_BASIS1 || type == FULL_CONT_RAISE_BASIS2)
+  // For DIV_COMPATIBLE
+  SplineUtils::AdjustOp keep  = SplineUtils::AdjustOp::Original;
+  SplineUtils::AdjustOp other = SplineUtils::AdjustOp::Lower;
+
+  // Lambda function checking that the spline object has sufficient order.
+  auto checkDimension = [&type=myType,&basis=itgBasis,svol](const char* msg)
   {
+    if (svol->order(0) > 2 && svol->order(1) > 2 && svol->order(2) > 2)
+      return true;
+
+    std::cerr <<" *** "<< msg <<" cannot use a linear geometry."<< std::endl;
+    type = NONE;
+    basis = 0;
+    return false;
+  };
+
+  VolumeVec result(2);
+  switch (myType = type) {
+  case FULL_CONT_RAISE_BASIS1:
+  case FULL_CONT_RAISE_BASIS2:
+    result.resize(2);
     // basis1 should be one degree higher than basis2 and C^p-1 continuous
     result[0].reset(ASMmxBase::adjustBasis(*svol,{SplineUtils::AdjustOp::Raise,
                                                   SplineUtils::AdjustOp::Raise,
                                                   SplineUtils::AdjustOp::Raise}));
     result[1].reset(new Go::SplineVolume(*svol));
     itgBasis = 2;
-  }
-  else if (type == REDUCED_CONT_RAISE_BASIS1 || type == REDUCED_CONT_RAISE_BASIS2)
-  {
+    break;
+
+  case REDUCED_CONT_RAISE_BASIS1:
+  case REDUCED_CONT_RAISE_BASIS2:
+    result.resize(2);
     // Order-elevate basis1 such that it is of one degree higher than basis2
     // but only C^p-2 continuous
     result[0].reset(new Go::SplineVolume(*svol));
     result[0]->raiseOrder(1,1,1);
     result[1].reset(new Go::SplineVolume(*svol));
     itgBasis = 2;
-  }
-  else if (type == DIV_COMPATIBLE || type == CURL_COMPATIBLE)
-  {
-    const SplineUtils::AdjustOp keep = type == DIV_COMPATIBLE ?
-      SplineUtils::AdjustOp::Original : SplineUtils::AdjustOp::Lower;
-    const SplineUtils::AdjustOp other = type == DIV_COMPATIBLE ?
-      SplineUtils::AdjustOp::Lower : SplineUtils::AdjustOp::Original;
-    // The spaces of these pairs are the polynomial ones of the parameter domain
+    break;
+
+  case CURL_COMPATIBLE:
+    keep  = SplineUtils::AdjustOp::Lower;
+    other = SplineUtils::AdjustOp::Original;
+  case DIV_COMPATIBLE:
+    if (!checkDimension("Compatible spaces"))
+      return result;
+
     result.resize(4);
     result[0].reset(ASMmxBase::adjustBasis(*svol,{keep,other,other},false));
     result[1].reset(ASMmxBase::adjustBasis(*svol,{other,keep,other},false));
@@ -232,7 +299,23 @@ ASMmxBase::VolumeVec ASMmxBase::establishBases (Go::SplineVolume* svol,
                                                   SplineUtils::AdjustOp::Lower},
                                            false));
     itgBasis = 4;
-  } else if (type == SUBGRID) {
+    break;
+
+  case LOWER_ORDER:
+    if (!checkDimension("Lower-order bases"))
+      return result;
+
+    result.resize(1);
+    // A single solution basis of one degree lower than the geometry basis,
+    // the geometry itself is kept as a separate (non-FE) basis
+    result[0].reset(ASMmxBase::adjustBasis(*svol,{SplineUtils::AdjustOp::Lower,
+                                                  SplineUtils::AdjustOp::Lower,
+                                                  SplineUtils::AdjustOp::Lower}));
+    itgBasis = 1;
+    break;
+
+  case SUBGRID:
+    result.resize(2);
     // basis1 should be one degree higher than basis2 and C^p-1 continuous
     result[1].reset(new Go::SplineVolume(*svol));
     result[0].reset(ASMmxBase::adjustBasis(*svol,{SplineUtils::AdjustOp::Raise,
@@ -252,6 +335,10 @@ ASMmxBase::VolumeVec ASMmxBase::establishBases (Go::SplineVolume* svol,
       result[0]->insertKnot(dir, extraKnots);
     }
     itgBasis = 1;
+    break;
+
+  default:
+    break;
   }
 
   if (type == FULL_CONT_RAISE_BASIS2 || type == REDUCED_CONT_RAISE_BASIS2)

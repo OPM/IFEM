@@ -845,10 +845,10 @@ protected:
   void changeNumThreads();
 
   //! \brief Adds a MADOF with an extraordinary number of DOFs on a given basis.
-  //! \param[in] basis The basis to specify number of DOFs for
   //! \param[in] nndof Number of nodal DOFs on the given basis
+  //! \param[in] basis The basis to specify number of DOFs for
   //! \param[in] other If \e true, include other bases in MADOF as well
-  bool addMADOF(unsigned char basis, unsigned char nndof, bool other = true);
+  bool addMADOF(unsigned char nndof, int basis = 1, bool other = false);
 
   //! \brief Returns a pointer to the external energy path integral value.
   double* theExtEnerg() { return &extEnergy; }

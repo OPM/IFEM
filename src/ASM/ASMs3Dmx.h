@@ -42,11 +42,19 @@ public:
   //! \brief Empty Destructor.
   virtual ~ASMs3Dmx() = default;
 
-  //! \brief Returns the spline surface representing a basis of this patch.
+  //! \brief Returns the spline volume representing a basis of this patch.
   virtual const Go::SplineVolume* getBasis(int basis = 1) const;
-  //! \brief Returns the spline surface representing a basis of this patch.
+  //! \brief Returns the spline volume representing a basis of this patch.
   virtual Go::SplineVolume* getBasis(int basis = 1);
-  //! \brief Returns the spline curve representing a boundary of this patch.
+  //! \brief Returns the spline volume representing the integration basis.
+  const Go::SplineVolume* getItgBasis() const;
+  //! \brief Returns index of the integration basis for this patch.
+  virtual char getIntBasis() const { return itgBasis; }
+
+  //! \brief Returns \e true if the 2ndary solution must be projected.
+  virtual bool needsProjection() const { return this->noGreville(); }
+
+  //! \brief Returns the spline surface representing a boundary of this patch.
   //! \param[in] dir Parameter direction defining which boundary to return
   //! \param[in] basis The basis to get the boundary for
   virtual Go::SplineSurface* getBoundary(int dir, int basis = 1);
@@ -78,13 +86,13 @@ public:
   //! \brief Returns \e true if a basis is continuous across a patch interface.
   //! \param[in] basis 1-based basis index
   virtual bool isContinuousBasis(size_t basis) const
-  { return ASMmxBase::continuousBasis(basis,nsd); }
+  { return this->continuousBasis(basis,nsd); }
 
   //! \brief Returns \e true if a mixed basis is continuous over a boundary.
   //! \param[in] lIndex Local index of the boundary edge or face
   //! \param[in] basis 1-based basis index
   virtual bool isContinuousOverBoundary(int lIndex, size_t basis) const
-  { return ASMmxBase::continuousOverBoundary(lIndex,basis,nsd); }
+  { return this->continuousOverBoundary(lIndex,basis,nsd); }
 
   //! \brief Flags whether the integrand maps this patch with the Piola transform.
   virtual void setPiolaMapped(bool mapped) { piola = mapped; }
@@ -92,7 +100,7 @@ public:
   //! \brief Returns \e true if the DOFs of a basis follow the parametrization.
   //! \param[in] basis 1-based basis index
   virtual bool dofsFollowParametrization(size_t basis) const
-  { return piola && ASMmxBase::compatibleSpace() && basis <= nsd; }
+  { return piola && this->compatibleSpace() && basis <= nsd; }
 
   //! \brief Returns the total number of nodes in this patch.
   virtual size_t getNoNodes(int basis) const;
@@ -171,6 +179,19 @@ public:
 
   //! \brief Returns the number of nodes of an element, basis by basis.
   virtual std::vector<size_t> getElementSizes(int) const { return elem_size; }
+
+  //! \brief Fits a Dirichlet condition on a Piola mapped basis on a face.
+  //! \param[in] dface The boundary face to fit over
+  //! \param[in] sf Prescribed normal velocity, if given as a scalar function
+  //! \param[in] vf Prescribed vector field, if given as a vector function
+  //! \param[in] time Current time
+  //! \param[in] tangent If \e true, use time-derivatives of prescribed values
+  //! \return Spline surface with the resulting control point values
+  virtual Go::SplineSurface* projectPiolaDirichlet(const DirichletFace& dface,
+                                                   const RealFunc* sf,
+                                                   const VecFunc* vf,
+                                                   double time,
+                                                   bool tangent) const;
 
   // Post-processing methods
   // =======================

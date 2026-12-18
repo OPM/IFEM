@@ -210,7 +210,7 @@ public:
   //! \brief Builds the pair and registers the solution.
   //! \param[in] gauss The quadrature rule to ask for, none for the default
   explicit PiolaSIM(const char* gauss = nullptr) : SIM2D(CharVec{1,1,1}),
-               oldType(ASMmxBase::Type), oldItgBasis(ASMmxBase::itgBasis)
+                                                   oldType(ASMmxBase::Type)
   {
     ASMmxBase::Type = ASMmxBase::DIV_COMPATIBLE;
     myProblem = new PiolaIntegrand(2);
@@ -231,7 +231,6 @@ public:
   virtual ~PiolaSIM()
   {
     ASMmxBase::Type = oldType;
-    ASMmxBase::itgBasis = oldItgBasis;
   }
 
   //! \brief Returns the name the writer puts on the bases.
@@ -241,7 +240,6 @@ public:
 
 private:
   ASMmxBase::MixedType oldType; //!< The mixed type the pair was built over
-  char oldItgBasis; //!< The integration basis it was built over
 };
 
 

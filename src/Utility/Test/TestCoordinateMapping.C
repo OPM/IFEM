@@ -308,7 +308,7 @@ TEST_CASE("TestCoordinateMapping.Hessian2D_mixed")
   Matrix Jac;
   std::array<Matrix, 2> grad;
 
-  int itgBasis = ASMmxBase::itgBasis - 1;
+  const int itgBasis = p.getIntBasis() - 1;
 
   Matrix Xnod;
   p.getElementCoordinates(Xnod,1);

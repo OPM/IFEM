@@ -12,7 +12,11 @@
 
 #include "ASMmxBase.h"
 #include "ASMSquare.h"
+#include "FiniteElement.h"
+#include "LocalIntegral.h"
 #include "MixedJumpIntegrand.h"
+#include "TimeDomain.h"
+#include "Vec3Oper.h"
 
 #include "ASM2DmxTests.h"
 
@@ -455,4 +459,172 @@ TEST_CASE("TestASMs2Dmx.InterfaceJumps")
   checkNoJumps(pch,ASMs2D::InterfaceChecker(pch));
 
   ASMmxBase::Type = oldType;
+}
+
+
+namespace {
+
+//! \brief Restores the mixed type when going out of scope.
+struct MixedTypeScope
+{
+  //! \brief The constructor sets the mixed type to use.
+  explicit MixedTypeScope(ASMmxBase::MixedType type) : old(ASMmxBase::Type)
+  { ASMmxBase::Type = type; }
+  //! \brief The destructor restores the previous mixed type.
+  ~MixedTypeScope() { ASMmxBase::Type = old; }
+  ASMmxBase::MixedType old; //!< The mixed type to restore
+};
+
+
+//! \brief Element data for the lower-order basis check.
+class ElmNodes : public LocalIntegral
+{
+public:
+  IntVec nodes;              //!< Nodes of the element
+  std::vector<size_t> sizes; //!< Element size of each basis
+};
+
+
+//! \brief Integrand checking the solution basis against the geometry mapping.
+//! \details The solution basis interpolates an affine geometry exactly,
+//! so its nodal coordinates reproduce the point and the identity gradient.
+class LowerOrderChecker : public IntegrandBase
+{
+public:
+  explicit LowerOrderChecker(const ASMbase& p) : IntegrandBase(2), pch(p) {}
+
+  using IntegrandBase::getLocalIntegral;
+  LocalIntegral* getLocalIntegral(size_t, size_t, bool) const override
+  {
+    return new ElmNodes();
+  }
+
+  using IntegrandBase::initElement;
+  bool initElement(const IntVec& MNPC, const std::vector<size_t>& elem_sizes,
+                   const std::vector<size_t>&, LocalIntegral& elmInt) override
+  {
+    static_cast<ElmNodes&>(elmInt).nodes = MNPC;
+    static_cast<ElmNodes&>(elmInt).sizes = elem_sizes;
+    return true;
+  }
+
+  using IntegrandBase::evalIntMx;
+  bool evalIntMx(LocalIntegral& elmInt, const MxFiniteElement& fe,
+                 const Vec3& X) const override
+  {
+    const ElmNodes& elm = static_cast<const ElmNodes&>(elmInt);
+    if (elm.sizes.size() != 1 || elm.nodes.size() != elm.sizes.front() ||
+        fe.basis(1).size() != elm.sizes.front())
+      return false;
+
+    Vec3 Xh;
+    Matrix dXh(2,2);
+    for (size_t i = 0; i < elm.nodes.size(); i++) {
+      const Vec3 Xi = pch.getCoord(elm.nodes[i]+1);
+      Xh += fe.basis(1)(i+1)*Xi;
+      for (unsigned short int d = 1; d <= 2; d++)
+        for (unsigned short int k = 1; k <= 2; k++)
+          dXh(d,k) += Xi[d-1]*fe.grad(1)(i+1,k);
+    }
+
+    for (unsigned short int d = 1; d <= 2; d++) {
+      if (std::abs(Xh[d-1] - X[d-1]) > 1.0e-12)
+        return false;
+      for (unsigned short int k = 1; k <= 2; k++)
+        if (std::abs(dXh(d,k) - (d == k ? 1.0 : 0.0)) > 1.0e-12)
+          return false;
+    }
+
+#pragma omp atomic
+    area += fe.detJxW;
+    return true;
+  }
+
+  mutable double area = 0.0; //!< Integrated area of the patch
+
+private:
+  const ASMbase& pch; //!< The patch being integrated
+};
+
+
+//! \brief Global integral that allows integrating the elements in any order.
+class AnyOrderIntegral : public GlobalIntegral
+{
+public:
+  bool threadSafe() const override { return true; }
+};
+
+}
+
+
+TEST_CASE("TestASMs2Dmx.WriteLowerOrder")
+{
+  MixedTypeScope scope(ASMmxBase::LOWER_ORDER);
+  ASMbase::resetNumbering();
+  ASMmxSquare pch1({1});
+  pch1.raiseOrder(1,1);
+  REQUIRE(pch1.generateFEMTopology());
+  REQUIRE(pch1.getNoBasis() == 1);
+  REQUIRE(pch1.getNoNodes(1) == 4);
+
+  std::stringstream str;
+  REQUIRE(pch1.write(str, 1));
+  REQUIRE(str.str() == ASMSquare::square);
+
+  REQUIRE(!pch1.write(str, 2));
+
+  str.str("");
+  REQUIRE(pch1.write(str, ASM::GEOMETRY_BASIS));
+  REQUIRE(str.str() == squareFRTH_1);
+
+  str.str("");
+  REQUIRE(pch1.write(str, ASM::PROJECTION_BASIS));
+  REQUIRE(str.str() == squareFRTH_1);
+
+  str.str("");
+  REQUIRE(pch1.write(str, ASM::INTEGRATION_BASIS));
+  REQUIRE(str.str() == ASMSquare::square);
+
+  // A linear geometry has no lower-order basis to offer
+  ASMmxSquare pch2({1});
+  REQUIRE(!pch2.generateFEMTopology());
+}
+
+
+TEST_CASE("TestASMs2Dmx.IntegrateLowerOrder")
+{
+  // A quadratic geometry of the rectangle [0,2]x[0,1]
+  const char* rectangle =
+    "200 1 0 0\n"
+    "2 0\n"
+    "3 3\n"
+    "0 0 0 1 1 1\n"
+    "3 3\n"
+    "0 0 0 1 1 1\n"
+    "0 0\n"
+    "1 0\n"
+    "2 0\n"
+    "0 0.5\n"
+    "1 0.5\n"
+    "2 0.5\n"
+    "0 1\n"
+    "1 1\n"
+    "2 1\n";
+
+  MixedTypeScope scope(ASMmxBase::LOWER_ORDER);
+  ASMbase::resetNumbering();
+  ASMs2Dmx pch(2,{1});
+  std::stringstream geo(rectangle);
+  REQUIRE(pch.read(geo));
+  REQUIRE(pch.uniformRefine(0,1));
+  REQUIRE(pch.uniformRefine(1,2));
+  REQUIRE(pch.generateFEMTopology());
+  REQUIRE(pch.getNoElms() == 6);
+  REQUIRE(pch.getNoNodes(1) == 12);
+
+  LowerOrderChecker itg(pch);
+  AnyOrderIntegral dummy;
+  pch.setGauss(2);
+  REQUIRE(pch.integrate(itg,dummy,TimeDomain()));
+  REQUIRE_THAT(itg.area, WithinRel(2.0));
 }

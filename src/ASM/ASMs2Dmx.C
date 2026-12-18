@@ -64,6 +64,16 @@ Go::SplineSurface* ASMs2Dmx::getBasis (int basis)
 }
 
 
+const Go::SplineSurface* ASMs2Dmx::getItgBasis () const
+{
+  if (itgBasis < 1)
+    return this->ASMs2D::getBasis(itgBasis);
+
+  size_t basis = itgBasis-1;
+  return basis < m_basis.size() ? m_basis[basis].get() : m_basis.front().get();
+}
+
+
 Go::SplineCurve* ASMs2Dmx::getBoundary (int dir, int basis)
 {
   if (dir < -2 || dir == 0 || dir > 2)
@@ -209,41 +219,38 @@ bool ASMs2Dmx::generateFEMTopology ()
   if (!surf) return false;
 
   if (m_basis.empty()) {
-    if (ASMmxBase::compatibleSpace() &&
-        (surf->order_u() < 3 || surf->order_v() < 3)) {
-      std::cerr << "*** Compatible spaces cannot use a linear geometry." << std::endl;
-      return false;
-    }
-
-    m_basis = ASMmxBase::establishBases(surf.get(), ASMmxBase::Type);
+    m_basis = this->establishBases(surf.get(), ASMmxBase::Type);
+    if (m_basis.empty()) return false;
 
     // we need to project on something that is not one of our bases
     if (!projB) {
-      if (ASMmxBase::Type == ASMmxBase::REDUCED_CONT_RAISE_BASIS1 ||
-          ASMmxBase::Type == ASMmxBase::REDUCED_CONT_RAISE_BASIS2)
+      if (myType == ASMmxBase::REDUCED_CONT_RAISE_BASIS1 ||
+          myType == ASMmxBase::REDUCED_CONT_RAISE_BASIS2)
         projB.reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Raise,
                                                   SplineUtils::AdjustOp::Raise}));
-      else if (ASMmxBase::Type == ASMmxBase::SUBGRID)
+      else if (myType == ASMmxBase::SUBGRID)
         projB = m_basis.front();
-      else if (ASMmxBase::compatibleSpace())
+      else if (this->separateGeometryBasis())
         projB = std::make_shared<Go::SplineSurface>(*surf);
       else // FULL_CONT_RAISE_BASISx
         projB = m_basis[2-itgBasis];
     }
 
-    if (ASMmxBase::Type == ASMmxBase::SUBGRID) {
+    if (myType == ASMmxBase::SUBGRID) {
       projB2.reset(ASMmxBase::adjustBasis(*surf,{SplineUtils::AdjustOp::Raise,
                                                  SplineUtils::AdjustOp::Raise}));
       geomB = m_basis[1];
-    } else if (ASMmxBase::compatibleSpace())
+    }
+    else if (this->separateGeometryBasis())
       geomB = projB;
     else
       geomB = m_basis[itgBasis-1];
 
     if (ASMmxBase::includeExtra)
-      switch (ASMmxBase::Type) {
+      switch (myType) {
       case ASMmxBase::DIV_COMPATIBLE:
       case ASMmxBase::CURL_COMPATIBLE:
+      case ASMmxBase::LOWER_ORDER:
       case ASMmxBase::REDUCED_CONT_RAISE_BASIS1:
       case ASMmxBase::REDUCED_CONT_RAISE_BASIS2:
         m_basis.push_back(std::static_pointer_cast<Go::SplineSurface>(projB));
@@ -1274,7 +1281,7 @@ bool ASMs2Dmx::evalSolutionPiola (Matrix& sField, const Vector& locSol,
     fe.basis(2) = splinex[1][i].basisValues;
     // A curl-compatible space is mapped covariantly, others contravariantly
     const Matrix* P = &fe.P_contra.N;
-    if (ASMmxBase::Type == ASMmxBase::CURL_COMPATIBLE) {
+    if (myType == ASMmxBase::CURL_COMPATIBLE) {
       Matrix Ji(J);
       Ji.inverse();
       fe.covariantPiolaBasis(Ji);
@@ -1444,7 +1451,7 @@ void ASMs2Dmx::generateThreadGroups (const Integrand& integrand, bool silence,
 
   // with subgrid we need to increase the strip size to avoid
   // problems for basis 1 (which has half the element size)
-  if (ASMmxBase::Type == ASMmxBase::SUBGRID) {
+  if (myType == ASMmxBase::SUBGRID) {
     p1 += 1 + (p1 % 2);
     p2 += 1 + (p2 % 2);
   }

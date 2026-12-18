@@ -15,7 +15,6 @@
 #include "LRSpline/Element.h"
 
 #include "ASMu3D.h"
-#include "ASMmxBase.h"
 #include "IntegrandBase.h"
 #include "CoordinateMapping.h"
 #include "GaussQuadrature.h"
@@ -485,7 +484,7 @@ bool ASMu3D::faceL2projection (const DirichletFace& face,
   // pulled back to the component belonging to the basis being constrained and
   // a single value per node comes out of the fit whatever the function gives
   const bool piola = this->isPiolaDirichlet(face.code);
-  const bool covariant = ASMmxBase::Type == ASMmxBase::CURL_COMPATIBLE;
+  const bool covariant = this->hasCovariantBasis();
   size_t m = piola ? 1 : values.dim();
   SparseMatrix A(SparseMatrix::SUPERLU);
   StdVector B(n*m);

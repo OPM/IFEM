@@ -63,7 +63,7 @@ public:
   //! moment there is more than one rank, which is the very thing the one
   //! built without it is there to be compared against.
   explicit PiolaSIM(bool partition) : SIM2D(CharVec{1,1,1}),
-      oldType(ASMmxBase::Type), oldItgBasis(ASMmxBase::itgBasis)
+                                      oldType(ASMmxBase::Type)
   {
     if (!partition)
       adm = ProcessAdm();
@@ -107,7 +107,6 @@ public:
   virtual ~PiolaSIM()
   {
     ASMmxBase::Type = oldType;
-    ASMmxBase::itgBasis = oldItgBasis;
   }
 
   //! \brief Returns the name the writer puts on the bases.
@@ -117,7 +116,6 @@ public:
 
 private:
   ASMmxBase::MixedType oldType; //!< The mixed type the pair was built over
-  char oldItgBasis; //!< The integration basis it was built over
 };
 
 }

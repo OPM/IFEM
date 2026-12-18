@@ -106,11 +106,8 @@ bool LRSplineFields3Dmx::gradFE (const ItgPoint& x, Matrix& grad) const
 
   // Evaluate the basis functions at the given point
   Matrix Xnod, Jac, dNdX;
-  const LR::LRSplineVolume* geo = vol->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = vol->getBasis(1);
   const LR::Element* elm;
-  if (!LRSplineField::evalMapping(*geo,x,elm,Xnod,Jac,dNdX))
+  if (!LRSplineField::evalMapping(*vol->getItgBasis(),x,elm,Xnod,Jac,dNdX))
     return false;
 
   // Evaluate the gradient of the solution field at the given point
@@ -118,8 +115,7 @@ bool LRSplineFields3Dmx::gradFE (const ItgPoint& x, Matrix& grad) const
   size_t row = 1;
   grad.resize(3,3);
   for (int b : bases) {
-    const LR::LRSplineVolume* basis = vol->getBasis(b);
-    if (!LRSplineField::evalBasis(*basis,x,elm,Xnod,Jac,dNdX))
+    if (!LRSplineField::evalBasis(*vol->getBasis(b),x,elm,Xnod,Jac,dNdX))
       return false;
 
     size_t i = 1;
@@ -146,18 +142,16 @@ bool LRSplineFields3Dmx::hessianFE (const ItgPoint& x, Matrix3D& H) const
   // Evaluate the basis functions at the given point
   Matrix Xnod, Jac, dNdX;
   Matrix3D d2NdX2, Hess;
-  const LR::LRSplineVolume* geo = vol->getBasis(ASMmxBase::itgBasis);
-  if (!geo)
-    geo = vol->getBasis(1);
   const LR::Element* elm;
-  if (!LRSplineField::evalMapping(*geo,x,elm,Xnod,Jac,dNdX,&d2NdX2,&Hess))
+  if (!LRSplineField::evalMapping(*vol->getItgBasis(),
+                                  x,elm,Xnod,Jac,dNdX,&d2NdX2,&Hess))
     return false;
 
   H.resize(3,3,3);
   size_t ofs = 0;
   for (int b : bases) {
-    const LR::LRSplineVolume* basis = vol->getBasis(b);
-    if (!LRSplineField::evalBasis(*basis,x,elm,Xnod,Jac,dNdX,&d2NdX2,&Hess))
+    if (!LRSplineField::evalBasis(*vol->getBasis(b),
+                                  x,elm,Xnod,Jac,dNdX,&d2NdX2,&Hess))
       return false;
 
     size_t i = 1;

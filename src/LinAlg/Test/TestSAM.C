@@ -89,8 +89,6 @@ TEST_CASE("TestSAM.SingleBasisDirichlet1P")
 TEST_CASE("TestSAM.MixedBasis1P")
 {
   ASMmxBase::Type = ASMmxBase::FULL_CONT_RAISE_BASIS1;
-  ASMmxBase::itgBasis = 2;
-
   MySIM sim("src/LinAlg/Test/refdata/sam_2D_1P.xinp",CharVec{1,1});
 
   const SAM* sam = sim.getSAM();
