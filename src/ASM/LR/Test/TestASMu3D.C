@@ -91,6 +91,72 @@ TEST_CASE("TestASMu3D.SecondDerivatives")
 }
 
 
+namespace {
+
+//! \brief LR volume patch with its basis evaluation accessible.
+class ASMu3DBasis : public ASMu3D
+{
+public:
+  //! \brief The constructor forwards to the parent class.
+  explicit ASMu3DBasis(unsigned char n_f) : ASMu3D(n_f) {}
+  using ASMu3D::evaluateBasis;
+};
+
+}
+
+
+TEST_CASE("TestASMu3D.ThirdDerivatives")
+{
+  // The third derivatives of a curved volume against central
+  // differences of its second derivatives
+  const char* g2 = "700 1 0 0\n3 0\n"
+                   "4 3\n0 0 0 0.4 1 1 1\n"
+                   "3 3\n0 0 0 1 1 1\n"
+                   "2 2\n0 0 1 1\n"
+                   "0 0 0\n0.3 0.1 0\n0.7 -0.1 0\n1 0 0\n"
+                   "0 0.5 0.1\n0.4 0.6 0\n0.6 0.4 0.1\n1 0.5 0\n"
+                   "0 1 0\n0.3 1 0\n0.7 1.1 0\n1 1.1 0\n"
+                   "0 0 1\n0.3 0 1\n0.6 0.1 1\n1 0 1.1\n"
+                   "0 0.5 1\n0.3 0.5 1\n0.7 0.6 1.1\n1 0.5 1\n"
+                   "0.1 1 1\n0.4 1 1\n0.6 0.9 1\n1 1 1\n";
+  ASMu3DBasis pch(1);
+  std::istringstream is(g2);
+  REQUIRE(pch.read(is));
+  ASMbase::resetNumbering();
+  REQUIRE(pch.generateFEMTopology());
+
+  const RealArray par = GENERATE(RealArray{0.1, 0.2, 0.3},
+                                 RealArray{0.7, 0.4, 0.9});
+  const int iel = pch.getBasis()->getElementContaining(par);
+  REQUIRE(iel >= 0);
+  Vector N;
+  Matrix dNdu;
+  Matrix3D d2Ndu2;
+  Matrix4D d3Ndu3;
+  pch.evaluateBasis(iel, par[0], par[1], par[2], N, dNdu, d2Ndu2, d3Ndu3);
+  REQUIRE(d3Ndu3.dim(1) == N.size());
+
+  double dmax = 0.0;
+  constexpr double h = 1e-5;
+  for (size_t c = 1; c <= 3; ++c) {
+    RealArray parP(par), parM(par);
+    parP[c-1] += h;
+    parM[c-1] -= h;
+    Matrix3D d2P, d2M;
+    pch.evaluateBasis(iel, parP[0], parP[1], parP[2], N, dNdu, d2P);
+    pch.evaluateBasis(iel, parM[0], parM[1], parM[2], N, dNdu, d2M);
+    for (size_t n = 1; n <= N.size(); ++n)
+      for (size_t a = 1; a <= 3; ++a)
+        for (size_t b = 1; b <= 3; ++b) {
+          REQUIRE_THAT(d3Ndu3(n,a,b,c),
+                       WithinAbs((d2P(n,a,b) - d2M(n,a,b)) / (2.0*h), 1e-5));
+          dmax = std::max(dmax, std::fabs(d3Ndu3(n,a,b,c)));
+        }
+  }
+  REQUIRE(dmax > 1.0);
+}
+
+
 TEST_CASE("TestASMu3D.BoundaryElements")
 {
   ASM3DTests<ASMuCube>::BoundaryElements();
