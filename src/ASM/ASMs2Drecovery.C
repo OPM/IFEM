@@ -15,7 +15,7 @@
 #include "GoTools/geometry/SplineSurface.h"
 #include "GoTools/geometry/SurfaceInterpolator.h"
 
-#include "ASMs2D.h"
+#include "ASMs2Dmx.h"
 #include "ItgPoint.h"
 #include "Field.h"
 #include "IntegrandBase.h"
@@ -626,11 +626,11 @@ Go::SplineSurface* ASMs2D::projectSolutionLocalApprox (const IntegrandBase& inte
   since the contravariant Piola transform preserves the normal flux.
 */
 
-Go::SplineCurve* ASMs2D::projectPiolaDirichlet (const DirichletEdge& dedge,
-                                                const RealFunc* sf,
-                                                const VecFunc* vf,
-                                                double time,
-                                                bool tangent) const
+Go::SplineCurve* ASMs2Dmx::projectPiolaDirichlet (const DirichletEdge& dedge,
+                                                  const RealFunc* sf,
+                                                  const VecFunc* vf,
+                                                  double time,
+                                                  bool tangent) const
 {
   const Go::SplineSurface* geo = this->getBasis(ASM::GEOMETRY_BASIS);
   if (!geo || !dedge.curve)

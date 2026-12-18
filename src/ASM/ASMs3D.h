@@ -147,7 +147,7 @@ public:
     int next();
   };
 
-private:
+protected:
   //! \brief Struct representing an inhomogeneous Dirichlet boundary condition.
   struct DirichletFace
   {
@@ -449,17 +449,12 @@ public:
   //! \param[in] nodes Vector of global node numbers (zero-based)
   virtual void setNodeNumbers(const IntVec& nodes);
 
-  //! \brief Fits a Dirichlet condition on a Piola mapped basis on a face.
-  //! \param[in] dface The boundary face to fit over
-  //! \param[in] sf Prescribed normal velocity, if given as a scalar function
-  //! \param[in] vf Prescribed vector field, if given as a vector function
-  //! \param[in] time Current time
-  //! \param[in] tangent If \e true, use time-derivatives of prescribed values
-  //! \return Spline surface with the resulting control point values
-  Go::SplineSurface* projectPiolaDirichlet(const DirichletFace& dface,
-                                           const RealFunc* sf,
-                                           const VecFunc* vf,
-                                           double time, bool tangent) const;
+  //! \brief Hook for projection of Dirichlet condition on a Piola mapped basis.
+  virtual Go::SplineSurface* projectPiolaDirichlet(const DirichletFace&,
+                                                   const RealFunc*,
+                                                   const VecFunc*,
+                                                   double, bool) const
+  { return nullptr; }
 
   //! \brief Updates the time-dependent in-homogeneous Dirichlet coefficients.
   //! \param[in] func Scalar property fields

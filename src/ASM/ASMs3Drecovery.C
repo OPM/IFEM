@@ -14,8 +14,7 @@
 #include "GoTools/trivariate/SplineVolume.h"
 #include "GoTools/trivariate/VolumeInterpolator.h"
 
-#include "ASMs3D.h"
-#include "ASMmxBase.h"
+#include "ASMs3Dmx.h"
 #include "Function.h"
 #include "GoTools/geometry/SplineSurface.h"
 #include "ItgPoint.h"
@@ -474,18 +473,18 @@ Go::SplineVolume* ASMs3D::projectSolutionLocalApprox(const IntegrandBase& integr
   covariant Piola transform preserves the circulation.
 */
 
-Go::SplineSurface* ASMs3D::projectPiolaDirichlet (const DirichletFace& dface,
-                                                  const RealFunc* sf,
-                                                  const VecFunc* vf,
-                                                  double time,
-                                                  bool tangent) const
+Go::SplineSurface* ASMs3Dmx::projectPiolaDirichlet (const DirichletFace& dface,
+                                                    const RealFunc* sf,
+                                                    const VecFunc* vf,
+                                                    double time,
+                                                    bool tangent) const
 {
   const Go::SplineVolume* geo = this->getBasis(ASM::GEOMETRY_BASIS);
   if (!geo || !dface.surf)
     return nullptr;
 
   const int ndir = abs(dface.dir); // parameter direction of the normal
-  const bool covariant = ASMmxBase::Type == ASMmxBase::CURL_COMPATIBLE;
+  const bool covariant = myType == ASMmxBase::CURL_COMPATIBLE;
   // The degrees of freedom of a compatible basis are the components of the
   // reference field, one component per basis, so the basis being constrained
   // says which component the prescribed value has to be pulled back to.

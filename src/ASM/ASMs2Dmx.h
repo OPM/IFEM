@@ -177,6 +177,18 @@ public:
   //! \brief Returns the number of nodes of an element, basis by basis.
   virtual std::vector<size_t> getElementSizes(int) const { return elem_size; }
 
+  //! \brief Fits a Dirichlet condition on a Piola mapped basis.
+  //! \param[in] dedge The boundary to fit along
+  //! \param[in] sf Prescribed normal velocity, if given as a scalar function
+  //! \param[in] vf Prescribed velocity, if given as a vector function
+  //! \param[in] time Current time
+  //! \param[in] tangent If \e true, use time-derivatives of prescribed values
+  //! \return Spline curve with the resulting control point values
+  virtual Go::SplineCurve* projectPiolaDirichlet(const DirichletEdge& dedge,
+                                                 const RealFunc* sf,
+                                                 const VecFunc* vf,
+                                                 double time,
+                                                 bool tangent) const;
 
   // Post-processing methods
   // =======================
