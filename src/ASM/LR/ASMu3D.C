@@ -989,6 +989,37 @@ void ASMu3D::evaluateBasis (int iel, double u, double v, double w,
 }
 
 
+void ASMu3D::evaluateBasis (int iel, double u, double v, double w,
+                            Vector& N, Matrix& dNdu, Matrix3D& d2Ndu2,
+                            Matrix4D& d3Ndu3, int basis) const
+{
+  PROFILE3("ASMu3D::evalBasis(3)");
+
+  std::vector<RealArray> result;
+  this->getBasis(basis)->computeBasis(u, v, w, result, 3, iel);
+  size_t n = 0, nBasis = result.size();
+
+  N.resize(nBasis);
+  dNdu.resize(nBasis,3);
+  d2Ndu2.resize(nBasis,3,3);
+  d3Ndu3.resize(nBasis,3,3,3);
+  for (const RealArray& phi : result) {
+    N(++n) = phi[0];
+    size_t idx = 1;
+    for (int a = 1; a <= 3; a++)
+      dNdu(n,a) = phi[idx++];
+    for (int a = 1; a <= 3; a++)
+      for (int b = a; b <= 3; b++, idx++)
+        d2Ndu2(n,a,b) = d2Ndu2(n,b,a) = phi[idx];
+    for (int a = 1; a <= 3; a++)
+      for (int b = a; b <= 3; b++)
+        for (int c = b; c <= 3; c++, idx++)
+          d3Ndu3(n,a,b,c) = d3Ndu3(n,a,c,b) = d3Ndu3(n,b,a,c) =
+          d3Ndu3(n,b,c,a) = d3Ndu3(n,c,a,b) = d3Ndu3(n,c,b,a) = phi[idx];
+  }
+}
+
+
 bool ASMu3D::integrate (Integrand& integrand,
                         GlobalIntegral& glInt,
                         const TimeDomain& time)
@@ -2745,6 +2776,9 @@ calculatePrm (FiniteElement& fe,
   } else if (nderiv == 2)
     patch.evaluateBasis(el, fe.u, fe.v, fe.w,
                         result.N, result.dNdu, result.d2Ndu2, basis);
+  else if (nderiv == 3)
+    patch.evaluateBasis(el, fe.u, fe.v, fe.w, result.N, result.dNdu,
+                        result.d2Ndu2, result.d3Ndu3, basis);
 
   return result;
 }

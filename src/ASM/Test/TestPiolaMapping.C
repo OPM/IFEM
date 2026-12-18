@@ -17,9 +17,17 @@
 #include "ASMs3Dmx.h"
 #include "CoordinateMapping.h"
 #include "FiniteElement.h"
+#include "GlobalIntegral.h"
+#include "IntegrandBase.h"
 #include "SplineUtils.h"
+#include "TimeDomain.h"
 #include "Vec3.h"
+#ifdef HAS_LRSPLINE
+#include "LR/ASMu2Dmx.h"
+#include "LR/ASMu3Dmx.h"
+#endif
 
+#include "GoTools/geometry/ObjectHeader.h"
 #include "GoTools/geometry/SplineSurface.h"
 #include "GoTools/trivariate/SplineVolume.h"
 
@@ -1094,3 +1102,586 @@ TEST_CASE("TestPiolaMapping.Covariant3D")
                                  RealArray{0.7, 0.4, 0.9});
   checkCovariant(eval, par);
 }
+
+
+//! \brief A bicubic geometry with all its third derivatives non-zero.
+static const char* spline2D_cubic = R"(200 1 0 0
+2 0
+4 4
+0 0 0 0 1 1 1 1
+4 4
+0 0 0 0 1 1 1 1
+0 0
+0.35 -0.05
+0.7 0.1
+1.1 0
+-0.05 0.3
+0.42 0.37
+0.61 0.28
+1.05 0.4
+0.1 0.7
+0.3 0.62
+0.75 0.78
+0.95 0.66
+0 1
+0.38 1.1
+0.64 0.95
+1.05 1.08
+)";
+
+
+namespace {
+
+//! \brief Evaluates a Piola mapping with second derivatives on a 2D patch.
+MxFiniteElement hessian2D (const ASMs2D& p, const ASMs2Dmx& b,
+                           const RealArray& par, bool covariant, Matrix& J)
+{
+  const double u = par[0], v = par[1];
+  BasisValues bfs(3);
+  Go::BasisDerivsSf2 spline1, spline2;
+  b.getBasis(1)->computeBasis(u,v,spline1);
+  b.getBasis(2)->computeBasis(u,v,spline2);
+  MxFiniteElement fe({spline1.basisValues.size(), spline2.basisValues.size()});
+  SplineUtils::extractBasis(spline1, fe.basis(1), bfs[0].dNdu, bfs[0].d2Ndu2);
+  SplineUtils::extractBasis(spline2, fe.basis(2), bfs[1].dNdu, bfs[1].d2Ndu2);
+
+  Go::BasisDerivsSf3 geo;
+  p.getBasis()->computeBasis(u,v,geo);
+  SplineUtils::extractBasis(geo, bfs.back().N, bfs.back().dNdu,
+                            bfs.back().d2Ndu2, bfs.back().d3Ndu3);
+
+  Matrix X, Ji, dNdX;
+  p.getElementCoordinates(X, 1);
+  fe.detJxW = utl::Jacobian(Ji, dNdX, X, bfs.back().dNdu, true);
+  J.multiply(X,bfs.back().dNdu);
+  fe.piolaMapping(Ji, X, bfs, !covariant, covariant);
+  REQUIRE(fe.piolaHessian(Ji, X, bfs, !covariant, covariant));
+  return fe;
+}
+
+
+//! \brief Evaluates a Piola mapping with second derivatives on a 3D patch.
+MxFiniteElement hessian3D (const ASMs3D& p, const ASMs3Dmx& b,
+                           const RealArray& par, bool covariant, Matrix& J)
+{
+  BasisValues bfs(4);
+  std::array<Go::BasisDerivs2,3> spline;
+  for (int d = 0; d < 3; ++d)
+    b.getBasis(d+1)->computeBasis(par[0],par[1],par[2],spline[d]);
+  MxFiniteElement fe({spline[0].basisValues.size(),
+                      spline[1].basisValues.size(),
+                      spline[2].basisValues.size()});
+  for (int d = 0; d < 3; ++d)
+    SplineUtils::extractBasis(spline[d], fe.basis(d+1),
+                              bfs[d].dNdu, bfs[d].d2Ndu2);
+
+  p.extractBasis(par[0], par[1], par[2], bfs.back().N, bfs.back().dNdu,
+                 bfs.back().d2Ndu2, bfs.back().d3Ndu3);
+
+  Matrix X, Ji, dNdX;
+  p.getElementCoordinates(X, 1);
+  fe.detJxW = utl::Jacobian(Ji, dNdX, X, bfs.back().dNdu, true);
+  J.multiply(X,bfs.back().dNdu);
+  fe.piolaMapping(Ji, X, bfs, !covariant, covariant);
+  REQUIRE(fe.piolaHessian(Ji, X, bfs, !covariant, covariant));
+  return fe;
+}
+
+
+/*!
+  \brief Checks the second derivatives of a Piola mapping.
+  \details They must be symmetric, and match central differences of the
+  first derivatives in each parametric direction, i.e.,
+  d(dN_j/dX_b)/du_p = sum_a d2N_j/dX_a dX_b * dX_a/du_p.
+*/
+
+void checkHessian (const std::function<MxFiniteElement(const RealArray&,
+                                                       Matrix&)>& eval,
+                   const RealArray& par, bool covariant)
+{
+  const size_t dim = par.size();
+  Matrix J;
+  const MxFiniteElement fe = eval(par, J);
+  const MxFiniteElement::PiolaBasis& P = covariant ? fe.P_co : fe.P_contra;
+  REQUIRE(P.d2NdX2.rows() == dim*dim*dim);
+  REQUIRE(P.d2NdX2.cols() == P.N.cols());
+
+  auto row = [dim](size_t a, size_t b, size_t j)
+  { return ((a-1)*dim + b-1)*dim + j; };
+
+  double hmax = 0.0;
+  for (size_t k = 1; k <= P.N.cols(); ++k)
+    for (size_t a = 1; a <= dim; ++a)
+      for (size_t b = 1; b <= dim; ++b)
+        for (size_t j = 1; j <= dim; ++j) {
+          REQUIRE_THAT(P.d2NdX2(row(a,b,j),k),
+                       WithinAbs(P.d2NdX2(row(b,a,j),k), 1e-10));
+          hmax = std::max(hmax, std::fabs(P.d2NdX2(row(a,b,j),k)));
+        }
+  // The check is not to be vacuous
+  REQUIRE(hmax > 0.1);
+
+  constexpr double h = 1e-5;
+  for (size_t p = 1; p <= dim; ++p) {
+    RealArray parP(par), parM(par);
+    parP[p-1] += h;
+    parM[p-1] -= h;
+    Matrix Jtmp;
+    const MxFiniteElement feP = eval(parP, Jtmp);
+    const MxFiniteElement feM = eval(parM, Jtmp);
+    const Matrix& dP = covariant ? feP.P_co.dNdX : feP.P_contra.dNdX;
+    const Matrix& dM = covariant ? feM.P_co.dNdX : feM.P_contra.dNdX;
+    for (size_t k = 1; k <= P.N.cols(); ++k)
+      for (size_t b = 1; b <= dim; ++b)
+        for (size_t j = 1; j <= dim; ++j) {
+          double d2 = 0.0;
+          for (size_t a = 1; a <= dim; ++a)
+            d2 += P.d2NdX2(row(a,b,j),k) * J(a,p);
+          const size_t r = (b-1)*dim + j;
+          const double fd = (dP(r,k) - dM(r,k)) / (2.0*h);
+          REQUIRE_THAT(d2, WithinAbs(fd, 1e-5*std::max(1.0,std::fabs(fd))));
+        }
+  }
+}
+
+}
+
+
+TEST_CASE("TestPiolaMapping.Hessian2D")
+{
+  ASMs2D p;
+  std::stringstream g2(spline2D_cubic);
+  REQUIRE(p.read(g2));
+  REQUIRE(p.generateFEMTopology());
+
+  const bool covariant = GENERATE(false, true);
+  ASMs2Dmx b(2, {1,1,1});
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  std::stringstream basis(spline2D_basis);
+  REQUIRE(b.read(basis));
+  REQUIRE(b.generateFEMTopology());
+
+  const auto eval = [&p,&b,covariant](const RealArray& par, Matrix& J)
+  {
+    return hessian2D(p, b, par, covariant, J);
+  };
+
+  const RealArray par = GENERATE(RealArray{0.1, 0.1},
+                                 RealArray{0.3, 0.8},
+                                 RealArray{0.7, 0.4});
+  checkHessian(eval, par, covariant);
+}
+
+
+TEST_CASE("TestPiolaMapping.Hessian3D")
+{
+  ASMs3D p;
+  std::stringstream g3(spline3D);
+  REQUIRE(p.read(g3));
+  REQUIRE(p.generateFEMTopology());
+
+  const bool covariant = GENERATE(false, true);
+  ASMs3Dmx b({1,1,1});
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  std::stringstream basis(spline3D_basis);
+  REQUIRE(b.read(basis));
+  REQUIRE(b.generateFEMTopology());
+
+  const auto eval = [&p,&b,covariant](const RealArray& par, Matrix& J)
+  {
+    return hessian3D(p, b, par, covariant, J);
+  };
+
+  const RealArray par = GENERATE(RealArray{0.1, 0.1, 0.1},
+                                 RealArray{0.3, 0.8, 0.5},
+                                 RealArray{0.7, 0.4, 0.9});
+  checkHessian(eval, par, covariant);
+}
+
+
+TEST_CASE("TestPiolaMapping.HessianAffine2D")
+{
+  // On an affine geometry the mapping is constant, so the Hessian is the
+  // mapped reference Hessian times the constant matrix of the mapping
+  ASMs2D p;
+  std::stringstream g2(spline2D_basis);
+  REQUIRE(p.read(g2));
+  REQUIRE(p.generateFEMTopology());
+
+  const bool covariant = GENERATE(false, true);
+  ASMs2Dmx b(2, {1,1,1});
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  std::stringstream basis(spline2D_basis);
+  REQUIRE(b.read(basis));
+  REQUIRE(b.generateFEMTopology());
+
+  Matrix J;
+  const RealArray par{0.3, 0.6};
+  const MxFiniteElement fe = hessian2D(p, b, par, covariant, J);
+  const MxFiniteElement::PiolaBasis& P = covariant ? fe.P_co : fe.P_contra;
+
+  // The geometry is the identity, so J = I and A = I
+  Go::BasisDerivsSf2 spline;
+  size_t k = 1;
+  for (int c = 1; c <= 2; ++c) {
+    b.getBasis(c)->computeBasis(par[0],par[1],spline);
+    Vector N;
+    Matrix dNdu;
+    Matrix3D d2Ndu2;
+    SplineUtils::extractBasis(spline, N, dNdu, d2Ndu2);
+    for (size_t n = 1; n <= N.size(); ++n, ++k)
+      for (size_t a = 1; a <= 2; ++a)
+        for (size_t bb = 1; bb <= 2; ++bb)
+          for (size_t j = 1; j <= 2; ++j)
+            REQUIRE_THAT(P.d2NdX2(((a-1)*2 + bb-1)*2 + j, k),
+                         WithinAbs(j == size_t(c) ? d2Ndu2(n,a,bb) : 0.0, 1e-10));
+  }
+}
+
+
+TEST_CASE("TestPiolaMapping.ThirdDerivativesAtKnot3D")
+{
+  // At an interior knot of a C2 cubic the third derivatives jump, so the
+  // evaluation from each side must match one-sided differences on that side
+  ASMs3D p;
+  std::stringstream g3(spline3D);
+  REQUIRE(p.read(g3));
+  REQUIRE(p.uniformRefine(0,1));
+  REQUIRE(p.generateFEMTopology());
+
+  const bool fromRight = GENERATE(false, true);
+  const double u = 0.5, v = 0.3, w = 0.6;
+  Vector N, N2;
+  Matrix dNdu, dNdu2;
+  Matrix3D d2Ndu2, d2Ndu22;
+  Matrix4D d3Ndu3;
+  p.extractBasis(u, v, w, N, dNdu, d2Ndu2, d3Ndu3, fromRight);
+  p.extractBasis(u, v, w, N2, dNdu2, d2Ndu22, fromRight);
+  REQUIRE(N.size() == N2.size());
+  REQUIRE(d3Ndu3.dim(1) == N.size());
+  for (size_t n = 1; n <= N.size(); ++n) {
+    REQUIRE_THAT(N(n), WithinAbs(N2(n), 1e-13));
+    for (size_t a = 1; a <= 3; ++a) {
+      REQUIRE_THAT(dNdu(n,a), WithinAbs(dNdu2(n,a), 1e-12));
+      for (size_t b = 1; b <= 3; ++b)
+        REQUIRE_THAT(d2Ndu2(n,a,b), WithinAbs(d2Ndu22(n,a,b), 1e-11));
+    }
+  }
+
+  // Second order one-sided differences of the second derivatives in u,
+  // evaluated inside the knot span on the chosen side
+  constexpr double h = 1e-5;
+  const double s = fromRight ? h : -h;
+  std::array<Matrix3D,3> d2;
+  for (int i = 0; i < 3; ++i)
+    p.extractBasis(u + i*s, v, w, N2, dNdu2, d2[i], fromRight);
+  double dmax = 0.0;
+  for (size_t n = 1; n <= N.size(); ++n)
+    for (size_t a = 1; a <= 3; ++a)
+      for (size_t b = 1; b <= 3; ++b) {
+        const double fd = (-3.0*d2[0](n,a,b) + 4.0*d2[1](n,a,b)
+                           - d2[2](n,a,b)) / (2.0*s);
+        REQUIRE_THAT(d3Ndu3(n,a,b,1), WithinAbs(fd, 1e-4*std::max(1.0,std::fabs(fd))));
+        dmax = std::max(dmax, std::fabs(d3Ndu3(n,a,b,1)));
+      }
+  REQUIRE(dmax > 1.0);
+}
+
+
+TEST_CASE("TestPiolaMapping.Rational3D")
+{
+  // A rational volume has no third derivatives, its lower ones are those of
+  // the polynomial volume when all weights are one, and the second
+  // derivatives of a Piola mapping on it are refused
+  Go::ObjectHeader head;
+  Go::SplineVolume poly;
+  std::stringstream g3(spline3D_basis);
+  g3 >> head >> poly;
+  RealArray coefs;
+  coefs.reserve(4*poly.numCoefs(0)*poly.numCoefs(1)*poly.numCoefs(2));
+  for (auto it = poly.coefs_begin(); it != poly.coefs_end(); it += 3) {
+    coefs.insert(coefs.end(), it, it+3);
+    coefs.push_back(1.0);
+  }
+  Go::SplineVolume rat(poly.basis(0), poly.basis(1), poly.basis(2),
+                       coefs.begin(), 3, true);
+  REQUIRE(rat.rational());
+
+  std::stringstream g3r;
+  rat.writeStandardHeader(g3r);
+  rat.write(g3r);
+  ASMs3D p, pp;
+  REQUIRE(p.read(g3r));
+  REQUIRE(p.generateFEMTopology());
+  std::stringstream g3p(spline3D_basis);
+  REQUIRE(pp.read(g3p));
+  REQUIRE(pp.generateFEMTopology());
+
+  const RealArray par{0.3, 0.8, 0.5};
+  Vector N, N2;
+  Matrix dNdu, dNdu2;
+  Matrix3D d2Ndu2, d2Ndu22;
+  Matrix4D d3Ndu3;
+  p.extractBasis(par[0], par[1], par[2], N, dNdu, d2Ndu2, d3Ndu3);
+  pp.extractBasis(par[0], par[1], par[2], N2, dNdu2, d2Ndu22);
+  REQUIRE(d3Ndu3.empty());
+  REQUIRE(N.size() == N2.size());
+  for (size_t n = 1; n <= N.size(); ++n) {
+    REQUIRE_THAT(N(n), WithinAbs(N2(n), 1e-13));
+    for (size_t a = 1; a <= 3; ++a) {
+      REQUIRE_THAT(dNdu(n,a), WithinAbs(dNdu2(n,a), 1e-12));
+      for (size_t b = 1; b <= 3; ++b)
+        REQUIRE_THAT(d2Ndu2(n,a,b), WithinAbs(d2Ndu22(n,a,b), 1e-11));
+    }
+  }
+
+  const bool covariant = GENERATE(false, true);
+  ASMs3Dmx b({1,1,1});
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  std::stringstream basis(spline3D_basis);
+  REQUIRE(b.read(basis));
+  REQUIRE(b.generateFEMTopology());
+
+  BasisValues bfs(4);
+  std::array<Go::BasisDerivs2,3> spline;
+  for (int d = 0; d < 3; ++d)
+    b.getBasis(d+1)->computeBasis(par[0],par[1],par[2],spline[d]);
+  MxFiniteElement fe({spline[0].basisValues.size(),
+                      spline[1].basisValues.size(),
+                      spline[2].basisValues.size()});
+  for (int d = 0; d < 3; ++d)
+    SplineUtils::extractBasis(spline[d], fe.basis(d+1),
+                              bfs[d].dNdu, bfs[d].d2Ndu2);
+  bfs.back().N = N;
+  bfs.back().dNdu = dNdu;
+  bfs.back().d2Ndu2 = d2Ndu2;
+
+  Matrix X, Ji, dNdX;
+  p.getElementCoordinates(X, 1);
+  fe.detJxW = utl::Jacobian(Ji, dNdX, X, dNdu, true);
+  fe.piolaMapping(Ji, X, bfs, !covariant, covariant);
+  REQUIRE_FALSE(fe.piolaHessian(Ji, X, bfs, !covariant, covariant));
+}
+
+
+namespace {
+
+/*!
+  \brief Integrand comparing the Piola mapped second derivatives of the
+  integration loop with those evaluated directly at the same point.
+  \details The functions of an LR patch are not ordered as those of the
+  tensor product patch of the direct evaluation, so with \a permuted set,
+  each function is identified by its mapped values and first derivatives.
+*/
+
+class PiolaHessianChecker : public IntegrandBase
+{
+public:
+  //! \brief Direct evaluation at given parameters.
+  using Eval = std::function<MxFiniteElement(const RealArray&)>;
+
+  //! \brief The constructor sets the direct evaluation.
+  PiolaHessianChecker(unsigned short dim, const Eval& ev, bool co,
+                      bool perm = false)
+    : IntegrandBase(dim), eval(ev), covariant(co), permuted(perm) {}
+
+  //! \brief Asks for the second derivatives of the mapping.
+  int getIntegrandType() const override
+  {
+    return SECOND_DERIVATIVES | (covariant ? COVARIANT : CONTRAVARIANT);
+  }
+
+  using IntegrandBase::evalIntMx;
+  //! \brief Compares the second derivatives at the integration point.
+  bool evalIntMx(LocalIntegral&, const MxFiniteElement& fe,
+                 const Vec3&) const override
+  {
+    RealArray par{fe.u, fe.v};
+    if (nsd == 3)
+      par.push_back(fe.w);
+    const MxFiniteElement ref = eval(par);
+    const MxFiniteElement::PiolaBasis& P = covariant ? fe.P_co : fe.P_contra;
+    const MxFiniteElement::PiolaBasis& R = covariant ? ref.P_co : ref.P_contra;
+#pragma omp critical
+    {
+      REQUIRE(P.d2NdX2.rows() == size_t(nsd*nsd*nsd));
+      REQUIRE(P.d2NdX2.rows() == R.d2NdX2.rows());
+      REQUIRE(P.d2NdX2.cols() == R.d2NdX2.cols());
+      std::vector<bool> used(R.N.cols(), false);
+      for (size_t k = 1; k <= P.N.cols(); ++k) {
+        size_t m = k;
+        if (permuted) {
+          // The one function of the direct evaluation with the same
+          // mapped values and first derivatives
+          auto same = [](const Matrix& A, size_t i, const Matrix& B, size_t j)
+          {
+            for (size_t r = 1; r <= A.rows(); ++r)
+              if (std::fabs(A(r,i) - B(r,j)) > 1e-10)
+                return false;
+            return true;
+          };
+          m = 0;
+          for (size_t j = 1; j <= R.N.cols(); ++j)
+            if (same(P.N,k,R.N,j) && same(P.dNdX,k,R.dNdX,j)) {
+              REQUIRE(m == 0);
+              m = j;
+            }
+          REQUIRE(m > 0);
+        }
+        REQUIRE_FALSE(used[m-1]);
+        used[m-1] = true;
+        for (size_t r = 1; r <= P.d2NdX2.rows(); ++r)
+          REQUIRE_THAT(P.d2NdX2(r,k), WithinAbs(R.d2NdX2(r,m), 1e-9));
+      }
+      ++count;
+    }
+    return true;
+  }
+
+  mutable size_t count = 0; //!< Number of integration points checked
+
+private:
+  Eval eval;      //!< Direct evaluation
+  bool covariant; //!< If \e true, check the covariant mapping
+  bool permuted;  //!< If \e true, the functions may be in another order
+};
+
+
+//! \brief Runs the integration loop of a mixed patch with the checker.
+void integrateHessian (ASMbase& pch, PiolaHessianChecker& itg)
+{
+  GlobalIntegral dummy;
+  pch.generateThreadGroups(itg,true,false);
+  REQUIRE(pch.integrate(itg,dummy,TimeDomain()));
+  REQUIRE(itg.count > 0);
+}
+
+}
+
+
+TEST_CASE("TestPiolaMapping.HessianIntegrate2D")
+{
+  // The integration loop of a single element mixed patch on the bicubic
+  // geometry, the mapping of which needs its third derivatives
+  const bool covariant = GENERATE(false, true);
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  ASMbase::resetNumbering();
+
+  ASMs2D p;
+  std::stringstream g2(spline2D_cubic);
+  REQUIRE(p.read(g2));
+  REQUIRE(p.generateFEMTopology());
+
+  ASMs2Dmx b(2, {1,1,1});
+  std::stringstream g2b(spline2D_cubic);
+  REQUIRE(b.read(g2b));
+  REQUIRE(b.generateFEMTopology());
+
+  PiolaHessianChecker itg(2, [&p,&b,covariant](const RealArray& par)
+                          {
+                            Matrix J;
+                            return hessian2D(p, b, par, covariant, J);
+                          }, covariant);
+  integrateHessian(b, itg);
+}
+
+
+TEST_CASE("TestPiolaMapping.HessianIntegrate3D")
+{
+  // The integration loop of a single element mixed patch on the
+  // tricubic geometry, the mapping of which needs its third derivatives
+  const bool covariant = GENERATE(false, true);
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  ASMbase::resetNumbering();
+
+  ASMs3D p;
+  std::stringstream g3(spline3D);
+  REQUIRE(p.read(g3));
+  REQUIRE(p.generateFEMTopology());
+
+  ASMs3Dmx b({1,1,1});
+  std::stringstream g3b(spline3D);
+  REQUIRE(b.read(g3b));
+  REQUIRE(b.generateFEMTopology());
+
+  PiolaHessianChecker itg(3, [&p,&b,covariant](const RealArray& par)
+                          {
+                            Matrix J;
+                            return hessian3D(p, b, par, covariant, J);
+                          }, covariant);
+  integrateHessian(b, itg);
+}
+
+
+#ifdef HAS_LRSPLINE
+TEST_CASE("TestPiolaMapping.HessianIntegrateLR2D")
+{
+  // The integration loop of the LR patch of the bicubic geometry,
+  // against the direct evaluation of the tensor product patch
+  const bool covariant = GENERATE(false, true);
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  ASMbase::resetNumbering();
+
+  ASMs2D p;
+  std::stringstream g2(spline2D_cubic);
+  REQUIRE(p.read(g2));
+  REQUIRE(p.generateFEMTopology());
+
+  ASMs2Dmx b(2, {1,1,1});
+  std::stringstream g2b(spline2D_cubic);
+  REQUIRE(b.read(g2b));
+  REQUIRE(b.generateFEMTopology());
+
+  ASMu2Dmx lr(2, {1,1,1});
+  std::stringstream g2u(spline2D_cubic);
+  REQUIRE(lr.read(g2u));
+  REQUIRE(lr.generateFEMTopology());
+
+  PiolaHessianChecker itg(2, [&p,&b,covariant](const RealArray& par)
+                          {
+                            Matrix J;
+                            return hessian2D(p, b, par, covariant, J);
+                          }, covariant, true);
+  integrateHessian(lr, itg);
+}
+
+
+TEST_CASE("TestPiolaMapping.HessianIntegrateLR3D")
+{
+  // The integration loop of the LR patch of the tricubic geometry,
+  // against the direct evaluation of the tensor product patch
+  const bool covariant = GENERATE(false, true);
+  ASMmxBase::Type = covariant ? ASMmxBase::CURL_COMPATIBLE
+                              : ASMmxBase::DIV_COMPATIBLE;
+  ASMbase::resetNumbering();
+
+  ASMs3D p;
+  std::stringstream g3(spline3D);
+  REQUIRE(p.read(g3));
+  REQUIRE(p.generateFEMTopology());
+
+  ASMs3Dmx b({1,1,1});
+  std::stringstream g3b(spline3D);
+  REQUIRE(b.read(g3b));
+  REQUIRE(b.generateFEMTopology());
+
+  ASMu3Dmx lr({1,1,1});
+  std::stringstream g3u(spline3D);
+  REQUIRE(lr.read(g3u));
+  REQUIRE(lr.generateFEMTopology());
+
+  PiolaHessianChecker itg(3, [&p,&b,covariant](const RealArray& par)
+                          {
+                            Matrix J;
+                            return hessian3D(p, b, par, covariant, J);
+                          }, covariant, true);
+  integrateHessian(lr, itg);
+}
+#endif

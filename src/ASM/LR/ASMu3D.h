@@ -687,6 +687,21 @@ protected:
   void evaluateBasis(int iel, double u, double v, double w,
                      Vector& N, Matrix& dNdu, Matrix3D& d2Ndu2, int basis = 1) const;
 
+  //! \brief Evaluate all basis functions and derivatives up to the third
+  //! order on one element.
+  //! \param[in] iel 0-based element index
+  //! \param[in] u First parameter value of current integration point
+  //! \param[in] v Second parameter value of current integration point
+  //! \param[in] w Third parameter value of current integration point
+  //! \param[out] N Basis function values
+  //! \param[out] dNdu First derivatives of basis functions
+  //! \param[out] d2Ndu2 Second derivatives of basis functions
+  //! \param[out] d3Ndu3 Third derivatives of basis functions
+  //! \param[in] basis Which basis to evaluate for
+  void evaluateBasis(int iel, double u, double v, double w,
+                     Vector& N, Matrix& dNdu, Matrix3D& d2Ndu2,
+                     Matrix4D& d3Ndu3, int basis = 1) const;
+
   //! \brief Evaluates the geometry at a specified point.
   //! \param[in] iel 0-based local element index
   //! \param[in] param The (u,v,w) parameters of the point in knot-span domain

@@ -95,6 +95,13 @@ public:
     //! where the two first rows are the X-derivatives
     //! and the two last rows are the Y-derivatives.
     Matrix dNdX;
+
+    //! \brief Matrix holding the Piola-mapped second derivatives.
+    //! \details The column index is cumulative as for \a N, and row
+    //! ((\a a-1)*nsd + \a b-1)*nsd + \a j holds the second derivative of
+    //! component \a j w.r.t. X_a and X_b. In 2D the matrix is therefore of
+    //! dimension 8&times;(N1+N2). It is filled by piolaHessian().
+    Matrix d2NdX2;
   };
 
   PiolaBasis P_contra; //!< Contravariant (div-conforming) Piola mapping
@@ -180,6 +187,18 @@ public:
   //! \param[in] contravariant If \e true, calculate the contravariant mapping
   //! \param[in] covariant If \e true, calculate the covariant mapping
   void piolaMapping(const Matrix& Ji,
+                    const Matrix& Xnod, const BasisValuesPtrs& bfs,
+                    bool contravariant = true, bool covariant = false);
+
+  //! \brief Calculates the second derivatives of the Piola basis functions.
+  //! \param[in] Ji Inverse jacobian of the geometry mapping
+  //! \param[in] Xnod Matrix of element nodal coordinates
+  //! \param[in] bfs Derivatives of basis functions, the second ones of the
+  //! mapped bases and up to the third ones of the geometry basis, the last
+  //! \param[in] contravariant If \e true, calculate the contravariant mapping
+  //! \param[in] covariant If \e true, calculate the covariant mapping
+  //! \return \e false if derivatives are missing in \a bfs
+  bool piolaHessian(const Matrix& Ji,
                     const Matrix& Xnod, const BasisValuesPtrs& bfs,
                     bool contravariant = true, bool covariant = false);
 
