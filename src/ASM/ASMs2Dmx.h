@@ -51,6 +51,9 @@ public:
   //! \brief Returns index of the integration basis for this patch.
   virtual char getIntBasis() const { return itgBasis; }
 
+  //! \brief Returns \e true if the 2ndary solution must be projected.
+  virtual bool needsProjection() const { return this->noGreville(); }
+
   //! \brief Returns the spline curve representing a boundary of this patch.
   //! \param[in] dir Parameter direction defining which boundary to return
   //! \param[in] basis Basis of boundary to return

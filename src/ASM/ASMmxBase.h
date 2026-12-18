@@ -143,6 +143,20 @@ protected:
                                        const std::array<SplineUtils::AdjustOp,3>& ops,
                                        bool rational = true);
 
+  //! \brief Returns \e true if Greville interpolation can't be used.
+  bool noGreville() const
+  {
+    switch (myType) {
+    case REDUCED_CONT_RAISE_BASIS1:
+    case REDUCED_CONT_RAISE_BASIS2:
+    case CURL_COMPATIBLE:
+    case DIV_COMPATIBLE:
+      return true;
+    default:
+      return false;
+    }
+  }
+
 private:
   std::vector<int> MADOF; //!< Matrix of accumulated DOFs for this patch
 

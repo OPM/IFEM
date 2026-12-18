@@ -420,6 +420,9 @@ public:
   //! \brief Returns index of the integration basis for this patch (for mixed).
   virtual char getIntBasis() const { return 1; }
 
+  //! \brief Returns \e true if the 2ndary solution must be projected.
+  virtual bool needsProjection() const { return false; }
+
   //! \brief Returns \e true if a basis is continuous across a patch interface.
   virtual bool isContinuousBasis(size_t) const { return true; }
 
