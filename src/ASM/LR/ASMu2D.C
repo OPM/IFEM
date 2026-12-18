@@ -3014,6 +3014,73 @@ void ASMu2D::computeBasis (double u, double v, Go::BasisDerivsSf3& bas,
 }
 
 
+void ASMu2D::computeElementBasis (double u, double v, Go::BasisDerivsSf& bas,
+                                  int iel,
+                                  const LR::LRSplineSurface* spline) const
+{
+  if (!spline)
+    spline = lrspline.get();
+
+  // Each function is taken from inside the element, which on its right edges
+  // is the limit from the left
+  const LR::Element* el = spline->getElement(iel);
+  const bool uRight = u < el->umax();
+  const bool vRight = v < el->vmax();
+
+  Go::BasisDerivsSf tmp;
+  Go::BasisDerivsSf& res = is_rational ? tmp : bas;
+  res.prepareDerivs(u, v, 0, -1, el->nBasisFunctions());
+  RealArray values;
+  size_t i = 0;
+  for (const LR::Basisfunction* func : el->support())
+  {
+    func->evaluate(values, u, v, 1, uRight, vRight);
+    res.basisValues[i]   = values[0];
+    res.basisDerivs_u[i] = values[1];
+    res.basisDerivs_v[i] = values[2];
+    ++i;
+  }
+
+  if (is_rational)
+    ASMu2D::rationalBasis(tmp,el,bas);
+}
+
+
+void ASMu2D::computeElementBasis (double u, double v, Go::BasisDerivsSf2& bas,
+                                  int iel,
+                                  const LR::LRSplineSurface* spline) const
+{
+  if (!spline)
+    spline = lrspline.get();
+
+  // Each function is taken from inside the element, which on its right edges
+  // is the limit from the left
+  const LR::Element* el = spline->getElement(iel);
+  const bool uRight = u < el->umax();
+  const bool vRight = v < el->vmax();
+
+  Go::BasisDerivsSf2 tmp;
+  Go::BasisDerivsSf2& res = is_rational ? tmp : bas;
+  res.prepareDerivs(u, v, 0, -1, el->nBasisFunctions());
+  RealArray values;
+  size_t i = 0;
+  for (const LR::Basisfunction* func : el->support())
+  {
+    func->evaluate(values, u, v, 2, uRight, vRight);
+    res.basisValues[i]    = values[0];
+    res.basisDerivs_u[i]  = values[1];
+    res.basisDerivs_v[i]  = values[2];
+    res.basisDerivs_uu[i] = values[3];
+    res.basisDerivs_uv[i] = values[4];
+    res.basisDerivs_vv[i] = values[5];
+    ++i;
+  }
+
+  if (is_rational)
+    ASMu2D::rationalBasis(tmp,el,bas);
+}
+
+
 void ASMu2D::getElmConnectivities (IntMat& neigh, int basis) const
 {
   const double epsilon = 1.0e-6;

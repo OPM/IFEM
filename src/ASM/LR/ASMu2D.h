@@ -684,6 +684,19 @@ protected:
                     Go::BasisDerivsSf3& bas, int iel,
                     const LR::LRSplineSurface* spline = nullptr) const;
 
+  //! \brief Evaluates basis functions and first derivatives of an element in
+  //! a point of its closure, as the limit from inside the element.
+  //! \details On the right edges of an element inside the patch, the plain
+  //! evaluation gives the limit of the neighbor.
+  void computeElementBasis(double u, double v,
+                           Go::BasisDerivsSf& bas, int iel,
+                           const LR::LRSplineSurface* spline = nullptr) const;
+  //! \brief Evaluates basis functions and two derivatives of an element in
+  //! a point of its closure, as the limit from inside the element.
+  void computeElementBasis(double u, double v,
+                           Go::BasisDerivsSf2& bas, int iel,
+                           const LR::LRSplineSurface* spline = nullptr) const;
+
   //! \brief Evaluates the geometry at a specified point.
   //! \param[in] iel 0-based local element index
   //! \param[in] param The (u,v) parameters of the point in knot-span domain
@@ -762,6 +775,14 @@ public:
   static void computeBasisNurbs(double u, double v,
                                 Go::BasisDerivsSf3& bas, int iel,
                                 const LR::LRSplineSurface& spline);
+  //! \brief Weights spline basis functions and first derivatives of an
+  //! element to the NURBS ones.
+  static void rationalBasis(const Go::BasisDerivsSf& tmp,
+                            const LR::Element* el, Go::BasisDerivsSf& bas);
+  //! \brief Weights spline basis functions and two derivatives of an
+  //! element to the NURBS ones.
+  static void rationalBasis(const Go::BasisDerivsSf2& tmp,
+                            const LR::Element* el, Go::BasisDerivsSf2& bas);
 
   //! \brief Query whether basis is rational or not.
   bool rational() const { return is_rational; }

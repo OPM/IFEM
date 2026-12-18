@@ -290,6 +290,24 @@ protected:
   void generateThreadGroups(const Integrand& integrand, bool silence,
                             bool ignoreGlobalLM);
 
+  //! \brief Evaluates the basis functions at a point on an element edge.
+  //! \param[in] iel 1-based element index of the integration basis
+  //! \param[in] edgeDir Parametric direction of the edge normal {-2,-1,1,2}
+  //! \param fe Element data, with the parameters of the point on input
+  //! \param[out] Xnod Nodal coordinates of the element
+  //! \param[out] Jac Inverse of the Jacobian of the coordinate mapping
+  //! \param[out] normal Outward unit normal of the edge at the point
+  //! \param[out] X Cartesian coordinates of the point
+  //! \param[in] piola Which Piola mapping to compute as well, as the
+  //! contravariant and covariant flags of an integrand type
+  //! \return The dilation of the edge at the point. Negative on error.
+  //!
+  //! \details The functions of each basis are those of its element holding
+  //! the element \a iel, evaluated at the point even when it is on the edge.
+  double evalEdgePoint(int iel, int edgeDir, MxFiniteElement& fe,
+                       Matrix& Xnod, Matrix& Jac, Vec3& normal, Vec3& X,
+                       int piola) const;
+
 private:
   using SplinePtr = std::shared_ptr<LR::LRSplineSurface>; //!< Pointer to spline
 

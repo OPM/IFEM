@@ -431,6 +431,54 @@ TEST_CASE("TestASMs2Dmx.AddInterfaceElms")
 }
 
 
+TEST_CASE("TestASMs2Dmx.InterfaceVectors")
+{
+  // The vectors of the other side of an interface follow those of the first,
+  // whether the two elements are of the same patch or of two patches
+  MixedJumpIntegrand itg(2);
+  ElmMats A;
+  const std::vector<RealArray> v = { {1.0, 2.0}, {3.0}, {4.0, 5.0, 6.0}, {7.0} };
+  const Vectors vec1 = { v[0], v[1] };
+  const Vectors vec2 = { v[2], v[3] };
+  REQUIRE(itg.initElementIfc(vec1,vec2,A));
+  REQUIRE(A.vec.size() == v.size());
+  for (size_t i = 0; i < v.size(); i++)
+    CHECK(RealArray(A.vec[i].begin(),A.vec[i].end()) == v[i]);
+}
+
+
+TEST_CASE("TestASMs2Dmx.InterfacePoints")
+{
+  // Both sides of an interface have their own global element number, age
+  // and local coordinates, on a patch numbered after another one
+  const ASMmxBase::MixedType oldType = ASMmxBase::Type;
+  ASMmxBase::Type = ASMmxBase::FULL_CONT_RAISE_BASIS1;
+
+  ASMbase::resetNumbering();
+  ASMmxSquare first({1,1});
+  REQUIRE(first.uniformRefine(0,3));
+  REQUIRE(first.uniformRefine(1,2));
+  REQUIRE(first.generateFEMTopology());
+
+  ASMmxSquare pch({1,1});
+  REQUIRE(pch.uniformRefine(0,2));
+  REQUIRE(pch.uniformRefine(1,1));
+  REQUIRE(pch.generateFEMTopology());
+  pch.setGauss(2);
+
+  // The patch has 3x2 elements
+  checkInterfacePoints(pch,ASMs2D::InterfaceChecker(pch),
+                       [](int iel, double* ub)
+                       {
+                         const int i = (iel-1)%3, j = (iel-1)/3;
+                         ub[0] = i/3.0; ub[1] = (i+1)/3.0;
+                         ub[2] = j/2.0; ub[3] = (j+1)/2.0;
+                       },1.5);
+
+  ASMmxBase::Type = oldType;
+}
+
+
 TEST_CASE("TestASMs2Dmx.InterfaceJumps")
 {
   // A field on a C1 first basis has no jumps in its normal derivative on a

@@ -15,6 +15,7 @@
 #define _INTEGRAND_H
 
 #include "SIMenums.h"
+#include "MatVec.h"
 #include <vector>
 #include <string>
 
@@ -149,6 +150,18 @@ public:
                               const std::vector<size_t>& basis_sizes,
                               LocalIntegral& elmInt) = 0;
 
+  //! \brief Initializes an element spanning an interface between two
+  //! elements, of the same patch or of two patches.
+  //! \param[in] vec1 Element solution vectors of the side the normal is out of
+  //! \param[in] vec2 Element solution vectors of the other side
+  //! \param elmInt Local integral for element
+  //! \details The vectors of the other side follow those of the first, as
+  //! initElement gives them, so the first of them is at index
+  //! <tt>vec1.size()</tt>. This is the layout #evalBouMx gets them in, from
+  //! both kinds of interfaces.
+  virtual bool initElementIfc(const Vectors& vec1, const Vectors& vec2,
+                              LocalIntegral& elmInt);
+
 
   // Integrand evaluation interface
   // ==============================
@@ -245,22 +258,6 @@ public:
     return this->evalInt(elmInt,fe,X,normal);
   }
 
-  //! \brief Evaluates the integrand at an element interface point.
-  //! \param elmInt The local integral object to receive the contributions
-  //! \param[in] fe Finite element data of current integration point
-  //! \param[in] time Parameters for nonlinear and time-dependent simulations
-  //! \param[in] X Cartesian coordinates of current integration point
-  //! \param[in] normal Interface normal vector at current integration point
-  //!
-  //! \details The default implementation forwards to the stationary version.
-  //! Reimplement this method for time-dependent or non-linear problems.
-  virtual bool evalIntMx(LocalIntegral& elmInt, const MxFiniteElement& fe,
-                         const TimeDomain& time,
-                         const Vec3& X, const Vec3& normal) const
-  {
-    return this->evalIntMx(elmInt,fe,X,normal);
-  }
-
   //! \brief Evaluates the dirac-delta integrand at a specified point.
   //! \param elmInt The local integral object to receive the contributions
   //! \param[in] fe Finite element data of current integration point
@@ -344,13 +341,15 @@ public:
     return this->evalBouMx(elmInt,fe,X,normal);
   }
 
-  //! \brief Evaluates the integrand at a point on an interface between patches.
+  //! \brief Evaluates the integrand at a point on an interface between
+  //! elements, of the same patch or of two patches.
   //! \param elmInt The local integral object to receive the contributions
   //! \param[in] fe1 Mixed finite element data on one side of the interface
   //! \param[in] fe2 Mixed finite element data on the other side of it
   //! \param[in] time Parameters for nonlinear and time-dependent simulations
   //! \param[in] X Cartesian coordinates of current integration point
   //! \param[in] normal Interface normal, out of the side \a fe1 is on
+  //! \details The element vectors are those of #initElementIfc.
   virtual bool evalBouMx(LocalIntegral& elmInt,
                          const MxFiniteElement& fe1,
                          const MxFiniteElement& fe2,
@@ -370,9 +369,6 @@ protected:
   //! \brief Evaluates the integrand at interface points, stationary problems.
   virtual bool evalInt(LocalIntegral&, const FiniteElement& fe,
                        const Vec3&, const Vec3&) const { return false; }
-  //! \brief Evaluates the integrand at interface points, stationary problems.
-  virtual bool evalIntMx(LocalIntegral&, const MxFiniteElement& fe,
-                         const Vec3&, const Vec3&) const { return false; }
 
   //! \brief Evaluates the integrand at boundary points for stationary problems.
   virtual bool evalBou(LocalIntegral&, const FiniteElement&,
@@ -380,7 +376,7 @@ protected:
   //! \brief Evaluates the integrand at boundary points for stationary problems.
   virtual bool evalBouMx(LocalIntegral&, const MxFiniteElement&,
 			 const Vec3&, const Vec3&) const { return false; }
-  //! \brief Evaluates the integrand on a patch interface, stationary problems.
+  //! \brief Evaluates the integrand on an interface, stationary problems.
   virtual bool evalBouMx(LocalIntegral&, const MxFiniteElement&,
                          const MxFiniteElement&,
                          const Vec3&, const Vec3&) const { return false; }
